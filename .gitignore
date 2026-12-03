@@ -1,0 +1,14 @@
+# Python virtual environment (large, and rebuildable with pip)
+.venv/
+
+# Secrets: never commit real passwords or keys
+.env
+
+# Python's compiled cache files
+__pycache__/
+
+# pytest's cache (rebuilt automatically)
+.pytest_cache/
+
+# Generated review PDFs (not part of the source code)
+Claude outputs/

@@ -1,0 +1,39 @@
+* { box-sizing: border-box; }
+body { margin: 0; font-family: system-ui, sans-serif; background: #f4f5f7; color: #1f2328; }
+.card { max-width: 380px; margin: 10vh auto; padding: 2rem; background: #fff;
+        border-radius: 12px; box-shadow: 0 2px 12px rgb(0 0 0 / 8%); }
+h1 { font-size: 1.4rem; margin: 0 0 1.5rem; }
+label { display: block; margin-bottom: 1rem; font-size: .9rem; }
+input, select { display: block; width: 100%; margin-top: .35rem; padding: .6rem;
+                border: 1px solid #c9ccd1; border-radius: 6px; font: inherit; }
+button { padding: .6rem 1.2rem; border: 0; border-radius: 6px; background: #2457d6;
+         color: #fff; font: inherit; cursor: pointer; }
+button:hover { background: #1c46b0; }
+.error { color: #b42318; margin: 1rem 0 0; }
+.topbar { display: flex; gap: 1rem; align-items: center; padding: .8rem 1.5rem;
+          background: #fff; box-shadow: 0 1px 4px rgb(0 0 0 / 8%); }
+.topbar span { margin-left: auto; color: #57606a; }
+.page { max-width: 960px; margin: 2rem auto; padding: 0 1rem; display: grid; gap: 1.5rem; }
+.card.wide { max-width: none; margin: 0; }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: .5rem 1.5rem; margin: 0; }
+dt { color: #57606a; }
+dd { margin: 0; }
+table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+th, td { text-align: left; padding: .5rem .6rem; border-bottom: 1px solid #e5e7eb; }
+th { color: #57606a; font-weight: 600; }
+h2 small { font-size: .8rem; font-weight: normal; color: #57606a; margin-left: .5rem; }
+[hidden] { display: none !important; } /* fix: our display rules were beating the hidden attribute */
+dialog { border: 0; border-radius: 12px; padding: 2rem; width: min(420px, 90vw);
+         box-shadow: 0 8px 30px rgb(0 0 0 / 20%); }
+dialog::backdrop { background: rgb(0 0 0 / 35%); }
+.actions { display: flex; justify-content: flex-end; gap: .5rem; margin-top: 1rem; }
+button.secondary { background: #e5e7eb; color: #1f2328; }
+button.small { padding: .3rem .7rem; font-size: .85rem; }
+label.check { display: flex; gap: .5rem; align-items: center; }
+label.check input { width: auto; margin: 0; }
+.divider { display: flex; align-items: center; gap: .75rem; margin: 1.25rem 0;
+           color: #57606a; font-size: .85rem; }
+.divider::before, .divider::after { content: ""; flex: 1; border-top: 1px solid #e5e7eb; }
+.google-btn { display: block; text-align: center; padding: .6rem; border: 1px solid #c9ccd1;
+              border-radius: 6px; color: #1f2328; text-decoration: none; }
+.google-btn:hover { background: #f6f8fa; }
