@@ -32,9 +32,45 @@ permissions**, **department** and **field rules** allow.
 
 ---
 
-## Quick start (Windows, PowerShell)
+## Documentation — read in this order
 
-**Prerequisites:** Python 3.12, PostgreSQL 18 (`psql` on your PATH).
+Five guides in [`docs/`](docs/) explain the project in depth. They're written for someone learning backend
+development and security, and they only describe what the code actually does.
+
+| Step | Read | Use it to… | When |
+|:-:|---|---|---|
+| 1 | **README.md** (this file) | Get the overview, run the app, run the tests | First |
+| 2 | [`docs/TESTING_GUIDE.md`](docs/TESTING_GUIDE.md) | Install everything from scratch in 14 steps, learn what runs in which terminal, fix common setup errors, then work through the 17-item manual test checklist | When setting up a new machine, and to see every feature working |
+| 3 | [`docs/AUTH_POC_COMPLETE_GUIDE.md`](docs/AUTH_POC_COMPLETE_GUIDE.md) | Understand **how and why** it was built, stage by stage: config, database, authentication, authorization, sessions, frontend, Google, tests — plus a file-by-file reference and interview questions | Once the app runs |
+| 4 | [`docs/ARCHITECTURE_AND_EXECUTION_FLOW.md`](docs/ARCHITECTURE_AND_EXECUTION_FLOW.md) | Trace any request through every function, follow the 10 authentication flows, the authorization checks, the CRUD flows, the exact SQL and 15 real-world scenarios | When debugging or changing code |
+| 5 | [`docs/SECURITY_DESIGN.md`](docs/SECURITY_DESIGN.md) | See what each security choice protects against, where it's implemented, what breaks if it's wrong, and what production still needs | Before reviews, interviews or going live |
+| — | [`docs/COMMANDS.md`](docs/COMMANDS.md) | Look up any command (venv, PostgreSQL, Alembic, server, pytest, Git, debugging) with its expected output | Keep it open the whole time |
+
+**Quick finder**
+
+| I want to… | Go to |
+|---|---|
+| Run the app on a new computer | `TESTING_GUIDE.md` §2 |
+| Find a command | `COMMANDS.md` |
+| Know what a file or function does | `AUTH_POC_COMPLETE_GUIDE.md` §12 |
+| Follow a request (e.g. `PATCH /api/users/{id}`) end to end | `ARCHITECTURE_AND_EXECUTION_FLOW.md` §3.2, §3.5 |
+| Understand a 401 / 403 / 404 / 422 | `ARCHITECTURE_AND_EXECUTION_FLOW.md` §3.4 |
+| See which SQL runs and when | `ARCHITECTURE_AND_EXECUTION_FLOW.md` §3.6 |
+| Fix a setup error | `TESTING_GUIDE.md` §5, `COMMANDS.md` §16 |
+| Prepare for an interview | `AUTH_POC_COMPLETE_GUIDE.md` §15, `SECURITY_DESIGN.md` |
+
+> The Mermaid diagrams render on GitHub. In VS Code, install the *Markdown Preview Mermaid Support*
+> extension and open a file with `Ctrl+Shift+V`.
+
+---
+
+## Running the application
+
+Windows + PowerShell, from the project folder. Full explanations: [`docs/TESTING_GUIDE.md`](docs/TESTING_GUIDE.md).
+
+**Prerequisites:** Python 3.12, PostgreSQL 18 (with `psql` on your PATH), VS Code.
+
+### First-time setup (once)
 
 ```powershell
 # 1. Virtual environment + packages
@@ -42,29 +78,42 @@ python -m venv .venv
 .venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 
-# 2. Database (choose your own password; you can also run these in pgAdmin)
+# 2. Database user and database (each asks for the postgres password)
 psql -U postgres -c "CREATE USER aiden_user WITH PASSWORD 'choose-a-password';"
 psql -U postgres -c "CREATE DATABASE db_auth OWNER aiden_user;"
 
-# 3. Settings
+# 3. Settings: copy the template, then generate two different secrets
 copy .env.example .env
-python -c "import secrets; print(secrets.token_urlsafe(32))"   # run twice: JWT_SECRET_KEY and SESSION_SECRET_KEY
-#   → edit .env: DATABASE_URL (your password), the two secrets, REFRESH_COOKIE_SECURE=false for local http
+python -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+Edit `.env`: set `DATABASE_URL` (your password), `JWT_SECRET_KEY` and `SESSION_SECRET_KEY` (the two secrets),
+and `REFRESH_COOKIE_SECURE=false` (local `http` only).
 
-# 4. Tables + seed data (departments, roles, permissions)
+```powershell
+# 4. Create the tables and seed data (departments, roles, permissions)
 alembic upgrade head
 
-# 5. First admin (asks for email, name and a hidden password)
+# 5. Create the first admin (asks for email, name and a hidden password)
 python -m scripts.create_admin
-
-# 6. Run
-uvicorn app.main:app --reload
 ```
 
-Open **http://127.0.0.1:8000** for the app and **http://127.0.0.1:8000/docs** for Swagger.
+### Every day
 
-> Use `127.0.0.1` everywhere (not `localhost`). Cookies belong to one exact host, and the Google
-> redirect URI is registered for `127.0.0.1`.
+| Terminal | Command | Keep it running? |
+|---|---|---|
+| **1 — server** | `.venv\Scripts\Activate.ps1` then `uvicorn app.main:app --reload` | Yes. Wait for `Application startup complete.` |
+| **2 — commands** | `.venv\Scripts\Activate.ps1` then `pytest`, `alembic`, `psql`, … | — |
+
+| Open | URL |
+|---|---|
+| The app (login page) | **http://127.0.0.1:8000** |
+| Swagger UI (try every endpoint) | **http://127.0.0.1:8000/docs** |
+| Health check | http://127.0.0.1:8000/api/health → `{"status":"ok","database":"ok"}` |
+
+- **Stop** the server: `Ctrl+C` in terminal 1. **Restart** it after editing `.env` (it's only read at startup).
+  Saving `.py` files reloads automatically; frontend files just need a browser refresh.
+- Use **`127.0.0.1`** everywhere (not `localhost`): cookies belong to one exact host, and the Origin check and
+  the Google redirect URI expect `127.0.0.1:8000`.
 
 ## Google sign-in (optional)
 
@@ -78,16 +127,56 @@ The app runs without it; the Google endpoints then answer "not configured".
    The secret is shown only once. Never commit `.env`.
 5. Restart Uvicorn and use **Sign in with Google** on the login page.
 
-## Running the tests
+Step by step: [`docs/TESTING_GUIDE.md`](docs/TESTING_GUIDE.md) §3.
 
+## Testing the application
+
+### Automated tests (pytest)
+
+One-time preparation — a **separate** test database, so tests never touch your real data:
 ```powershell
 psql -U postgres -c "CREATE DATABASE db_auth_test OWNER aiden_user;"
-# add to .env: TEST_DATABASE_URL=postgresql+psycopg://aiden_user:YOUR-PASSWORD@localhost:5432/db_auth_test
-pytest
 ```
+Add to `.env`:
+```
+TEST_DATABASE_URL=postgresql+psycopg://aiden_user:YOUR-PASSWORD@localhost:5432/db_auth_test
+```
+Run (the server doesn't need to be running):
 
-Expected: `18 passed`. The tests refuse to run unless the database name contains `db_auth_test`,
-because they empty the `users` table before every test.
+| Command | Runs | Expected |
+|---|---|---|
+| `pytest` | All 18 tests | `18 passed` |
+| `pytest -v` | All, one line per test | `… PASSED` × 18 |
+| `pytest tests/test_sessions.py` | Login, rotation, reuse detection, logout, Origin, deactivation (6) | `6 passed` |
+| `pytest tests/test_authorization.py` | Permissions, department scope, field rules, roles, privilege escalation (10) | `10 passed` |
+| `pytest tests/test_smoke.py` | Health + register/login (2) | `2 passed` |
+| `pytest -x` | Stop at the first failure | — |
+
+The tests build the tables in `db_auth_test` automatically and refuse to run unless the database name contains
+`db_auth_test` (they empty the `users` table before every test).
+
+### Manual tests (browser + Swagger)
+
+1. **Create test accounts** — as admin in Swagger: register `neha@`, `ravi@`, `sara@example.com`
+   (`POST /api/auth/register`); put Neha and Ravi in Engineering and Sara in Sales
+   (`PATCH /api/users/{id}` `{"department_id": …}`); make Ravi a manager (`PUT /api/users/{id}/roles`
+   `{"roles": ["manager"]}`).
+2. **Try each role in the app** (http://127.0.0.1:8000):
+
+| Sign in as | You should see |
+|---|---|
+| Neha (employee) | Only her profile — no People table |
+| Ravi (manager) | People: **Engineering only**; *Edit* shows just Phone and Job title |
+| Admin | People: **everyone**; *Edit* shows all fields including *Active* |
+
+3. **Check the security rules** (expected status in brackets): Ravi opening Sara via
+   `GET /api/users/{sara_id}` (**404**); Ravi setting `is_active` on Neha (**403**); Neha sending
+   `{"is_active": false}` to `PATCH /api/me` (**422**); refreshing the page rotates the cookie
+   (DevTools → Application → Cookies); replaying an old refresh cookie with curl (**401** "reuse detected");
+   logging out (**204**, cookie gone); deactivating a user (**401** on their next request, **403** at login).
+
+The complete 17-item checklist — action, endpoint, expected status, response, database change and what each
+result proves — is in [`docs/TESTING_GUIDE.md`](docs/TESTING_GUIDE.md) §7.
 
 ---
 
@@ -107,6 +196,7 @@ auth-poc/
 │   ├── services/         business and security rules
 │   └── main.py           app, middleware, routers, static frontend
 ├── frontend/             index.html (login), app.html, css/, js/ (api.js, auth.js, app.js)
+├── docs/                 the 5 guides (see "Documentation — read in this order")
 ├── scripts/              create_admin.py
 ├── tests/                conftest.py + smoke, session and authorization tests
 ├── .env.example          every setting, documented (no secrets)
