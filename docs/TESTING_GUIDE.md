@@ -17,21 +17,17 @@
 
 ## 1. What runs where
 
-```
-┌─ Windows service ─────────────┐   always on in the background
-│ PostgreSQL 18 (port 5432)     │
-└───────────────────────────────┘
-┌─ VS Code terminal 1 ──────────┐   keep open while you work
-│ uvicorn app.main:app --reload │   the web server on http://127.0.0.1:8000
-└───────────────────────────────┘
-┌─ VS Code terminal 2 ──────────┐   your "command" terminal
-│ pytest · alembic · psql ·      │
-│ python -m scripts.create_admin│
-└───────────────────────────────┘
-┌─ Browser ─────────────────────┐
-│ http://127.0.0.1:8000/  (app) │
-│ http://127.0.0.1:8000/docs    │   Swagger UI
-└───────────────────────────────┘
+```mermaid
+flowchart LR
+    subgraph PC["Your Windows PC"]
+        PG[("PostgreSQL 18<br/>Windows service · port 5432<br/>always on in the background")]
+        T1["VS Code terminal 1<br/>uvicorn app.main:app --reload<br/>keep it open while you work"]
+        T2["VS Code terminal 2<br/>pytest · alembic · psql<br/>python -m scripts.create_admin"]
+        BR["Browser<br/>http://127.0.0.1:8000 (app)<br/>http://127.0.0.1:8000/docs (Swagger)"]
+    end
+    BR -- "HTTP" --> T1
+    T1 -- "SQL" --> PG
+    T2 -- "psql · alembic · pytest" --> PG
 ```
 - Open a second terminal with the **+** button in VS Code's terminal panel. Activate the venv in **each** terminal.
 - **Simultaneously required:** PostgreSQL + Uvicorn (for the app and Swagger). **Not** required for `pytest`

@@ -71,10 +71,12 @@ The Auth POC does exactly this for a small web app with **users, departments and
 
 **What runs behind it:** a FastAPI server talking to PostgreSQL, enforcing every rule on the server.
 
-```
-Browser (HTML/CSS/JS)  ──HTTP──▶  FastAPI (Python)  ──SQL──▶  PostgreSQL
-        ▲                              │
-        └────── JSON + cookies ◀───────┘          Google (only during "Sign in with Google")
+```mermaid
+flowchart LR
+    B["Browser<br/>HTML · CSS · JavaScript"] -- "HTTP requests" --> F["FastAPI<br/>(Python)"]
+    F -- "SQL" --> P[("PostgreSQL")]
+    F -- "JSON + cookies" --> B
+    F -. "only during Sign in with Google" .-> G["Google"]
 ```
 
 ---
@@ -334,17 +336,18 @@ def read_me(user: User = Depends(get_current_user), db: Session = Depends(get_db
 
 **Layering (separation of concerns):**
 
+```mermaid
+flowchart TD
+    R["routers/<br/>HTTP only: path, method, status code, dependencies, which service to call"]
+    S["services/<br/>business + security rules · decides what's allowed · commits"]
+    RP["repositories/<br/>database queries only (select / insert / update / delete) · never commit"]
+    M["models/<br/>table definitions"]
+    C["core/<br/>used by all: settings, hashing and tokens, cookies, OAuth client, Principal"]
+    R --> S --> RP --> M
+    R -.-> C
+    S -.-> C
 ```
-routers/       HTTP only: path, method, status code, which dependencies, which service
-   ↓
-services/      business + security rules; decides what's allowed; commits
-   ↓
-repositories/  database queries only (select/insert/update/delete), never commit*
-   ↓
-models/        table definitions
-core/          used by all: settings, hashing/tokens, cookies, OAuth client, Principal
-```
-\* Exception: none — every `db.commit()` lives in `services/` (and in `scripts/create_admin.py`).
+Every `db.commit()` lives in `services/` (plus `scripts/create_admin.py` and the test fixtures).
 
 ### 4.5 Error handling — how errors reach the browser
 
@@ -796,11 +799,16 @@ python -m scripts.create_admin
 Authentication answered "who are you?". Authorization answers "what may you do?" — in **four checks**,
 always in this order:
 
-```
-1. Logged in?          get_current_user            → 401 if not
-2. Permission?         require_any_permission(...) → 403 if not
-3. Scope (department)? can_see / list_visible_users → 404 (single record) or fewer rows (list)
-4. Fields?             schema extra="forbid" (422) + editable_fields (403)
+```mermaid
+flowchart TD
+    A["1 · Logged in?<br/>get_current_user"] -- "yes" --> B["2 · Permission?<br/>require_any_permission"]
+    B -- "yes" --> C["3 · Scope?<br/>can_see / list_visible_users"]
+    C -- "yes" --> D["4 · Fields?<br/>extra=forbid + editable_fields"]
+    D -- "yes" --> OK["service runs and commits"]
+    A -- "no" --> X1["401"]
+    B -- "no" --> X2["403"]
+    C -- "no" --> X3["404, or fewer rows in a list"]
+    D -- "no" --> X4["422 or 403"]
 ```
 
 ### 7.1 Roles and permissions (RBAC)
@@ -887,14 +895,15 @@ called a **closure**).
 **What happens if it fails?** 401 from `get_current_user`, or 403 "You do not have permission to do this".
 **Simple real-world example:** a door with a card reader programmed for "Engineering OR Admin" badges.
 
-```
-GET /api/users
- └─ checker  (from require_any_permission)            → 403
-     └─ get_principal (loads permission codes)
-         └─ get_current_user (token + active user)    → 401
-             ├─ oauth2_scheme (reads Bearer header)   → 401 "Not authenticated"
-             └─ get_db (one session for the request)
- └─ list_users() body runs only if all of the above passed
+```mermaid
+flowchart TD
+    E["GET /api/users"] --> CK["checker (from require_any_permission)<br/>403 if no matching permission code"]
+    CK --> GP["get_principal<br/>loads the permission codes"]
+    GP --> GU["get_current_user<br/>valid token + active user, else 401"]
+    GU --> OS["oauth2_scheme<br/>reads the Bearer header, else 401 Not authenticated"]
+    GU --> DB["get_db<br/>one Session for the whole request"]
+    GP --> DB
+    CK -. "all checks passed" .-> BODY["list_users() endpoint body runs"]
 ```
 
 ### 7.3 Department scope — `app/services/user_service.py`
@@ -1826,32 +1835,89 @@ user + `admin` role → commit. **DB: yes.** Runs outside the web server.
 
 Arrows mean "imports / calls".
 
-```
-                         Uvicorn ──▶ app/main.py
-                                        │ include_router / mount / middleware
-     ┌───────────────┬──────────────┬───┴──────────┬──────────────┬──────────────┐
-routers/health  routers/auth   routers/me    routers/users  routers/roles  routers/google
-     │            │  │            │  │          │  │           │  │          │   │
-     │            │  └─▶ dependencies/origin    │  │           │  │          │   ├─▶ core/oauth ─▶ Authlib ─▶ Google
-     │            │               │  └──────────┴──┴───────────┘  │          │   └─▶ core/cookies
-     │            ├─▶ core/cookies│        dependencies/auth ◀────┘          │
-     │            │               │         │  ├─▶ core/security (decode)    │
-     │            ▼               ▼         │  ├─▶ core/principal            ▼
-     │       services/auth_service      services/user_service ──▶ services/role_service   services/oauth_service
-     │            │   │                     │       │                 │                      │     │
-     │            │   └─▶ core/security ◀───┘       │                 │                      │     └─▶ auth_service
-     │            ▼                                 ▼                 ▼                      ▼        (issue_refresh_token,
-     │      repositories: user_repo · role_repo · token_repo · identity_repo · department_repo      DEFAULT_ROLE)
-     │                                     │
-     ▼                                     ▼
- db/session (get_db, engine) ◀──── models/* (Base from db/base) ──── alembic/env.py
-     │
-     ▼
- PostgreSQL (db_auth)                      core/config ◀── used by: main, security, cookies, oauth, session,
-                                                           origin, auth_service, google router, alembic/env.py
+```mermaid
+flowchart LR
+    UV["Uvicorn"] --> MAIN["app/main.py"]
+    MAIN --> ROUTERS
 
-frontend/index.html ─▶ js/auth.js ─▶ js/api.js ─▶ HTTP ─▶ /api/auth/*
-frontend/app.html   ─▶ js/app.js  ─▶ js/api.js ─▶ HTTP ─▶ /api/me, /api/users, /api/auth/refresh, /api/auth/logout
+    subgraph ROUTERS["routers/"]
+        RH["health"]
+        RA["auth"]
+        RM["me"]
+        RU["users"]
+        RR["roles"]
+        RG["google"]
+    end
+
+    subgraph DEPS["dependencies/"]
+        DA["auth.py<br/>get_current_user · get_principal<br/>require_any_permission"]
+        DO["origin.py<br/>check_origin"]
+    end
+
+    subgraph SERVICES["services/"]
+        AS["auth_service"]
+        US["user_service"]
+        RS["role_service"]
+        OSV["oauth_service"]
+    end
+
+    subgraph REPOS["repositories/"]
+        UR["user_repo"]
+        RLR["role_repo"]
+        TR["token_repo"]
+        IR["identity_repo"]
+        DR["department_repo"]
+    end
+
+    subgraph CORE["core/ — used by every layer"]
+        CFG["config"]
+        SEC["security"]
+        CK["cookies"]
+        PR["principal"]
+        OA["oauth"]
+    end
+
+    RA --> DO
+    RM & RU & RR --> DA
+    RA --> AS
+    RM & RU --> US
+    RR --> RS
+    RG --> OSV
+    US --> RS
+    US & OSV --> AS
+    SERVICES --> REPOS
+    DA --> UR
+    REPOS --> MOD["models/*<br/>Base from db/base"]
+    ROUTERS --> SES["db/session<br/>get_db · engine"]
+    SES --> PG[("PostgreSQL db_auth")]
+    OA --> GOOGLE["Google"]
+    ALE["alembic/env.py"] --> MOD
+    SERVICES -.-> CORE
+```
+
+Exactly which repositories each caller uses:
+
+| Caller | Repositories (and other services) it calls |
+|---|---|
+| `services/auth_service.py` | `user_repo`, `role_repo`, `token_repo` |
+| `services/user_service.py` | `user_repo`, `department_repo`; `role_service.resolve_roles`; `auth_service.DEFAULT_ROLE` |
+| `services/role_service.py` | `role_repo`, `user_repo` |
+| `services/oauth_service.py` | `identity_repo`, `role_repo`, `user_repo`; `auth_service.issue_refresh_token`, `DEFAULT_ROLE` |
+| `dependencies/auth.py` | `user_repo.get_permission_codes` |
+| `routers/google.py` | `core/oauth` (Authlib → Google), `core/cookies` |
+| `routers/auth.py` | `core/cookies`, `dependencies/origin.py` |
+
+Frontend files:
+
+```mermaid
+flowchart LR
+    IDX["index.html"] --> AUTHJS["js/auth.js"]
+    APPH["app.html"] --> APPJS["js/app.js"]
+    AUTHJS --> APIJS["js/api.js"]
+    APPJS --> APIJS
+    APIJS -- "HTTP" --> EP["/api/auth/refresh · /api/auth/logout<br/>/api/me · /api/users"]
+    AUTHJS -- "fetch" --> LOGIN["/api/auth/login"]
+    IDX -- "link" --> GL["/api/auth/oauth/google/login"]
 ```
 
 **Rules that keep it maintainable:**

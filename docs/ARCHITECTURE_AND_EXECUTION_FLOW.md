@@ -3,8 +3,9 @@
 > This document traces **every request through every function**, using the real file and function names
 > from the repository. Read AUTH_POC_COMPLETE_GUIDE.md first if a term is unfamiliar.
 >
-> **Diagrams:** plain-text diagrams work everywhere. The ```` ```mermaid ```` blocks render on GitHub and in
-> VS Code with the *Markdown Preview Mermaid Support* extension; elsewhere, read them as text.
+> **Diagrams:** all diagrams are Mermaid. They render automatically on GitHub; in VS Code install the
+> *Markdown Preview Mermaid Support* extension and open the preview with `Ctrl+Shift+V`. Wide sequence
+> diagrams can be zoomed or scrolled.
 
 ## Contents
 - [3.1 Overall architecture](#31-overall-architecture)
@@ -19,46 +20,34 @@
 
 ## 3.1 Overall architecture
 
-```
-┌──────────────────────────────── BROWSER (http://127.0.0.1:8000) ────────────────────────────────┐
-│  index.html + css/style.css + js/auth.js         app.html + css/style.css + js/app.js           │
-│                    │                                        │                                    │
-│                    └──────────────┬─────────────────────────┘                                    │
-│                                   ▼                                                              │
-│                              js/api.js   accessToken (memory) · refreshing (Promise) · Web Lock  │
-│  Cookie jar: refresh_token (HttpOnly, Strict, Path=/api/auth) · oauth_session (HttpOnly, Lax,    │
-│              Path=/api/auth/oauth, 10 min)                                                       │
-└───────────────┬───────────────────────────────────────────────────────────────▲─────────────────┘
-                │ HTTP: JSON / form data, Authorization: Bearer, cookies          │ JSON, Set-Cookie,
-                ▼                                                                  │ 302/303 redirects
-┌──────────────────────────────── FASTAPI APP (app/main.py, run by Uvicorn) ──────┴─────────────────┐
-│ Middleware: SessionMiddleware (oauth_session)      Exception handler: RequestValidationError→422  │
-│ StaticFiles mount "/"  ──▶ serves frontend/ (anything that isn't an API route)                    │
-│                                                                                                   │
-│ Routers (app/routers/)  health · auth · me · users · roles · google                               │
-│   │                                                                                               │
-│   ├─ Dependencies (app/dependencies/)                                                             │
-│   │    auth.py:  oauth2_scheme → get_current_user (AUTHENTICATION, 401)                           │
-│   │              → get_principal → require_any_permission(...) (AUTHORIZATION: permission, 403)   │
-│   │    origin.py: check_origin (CSRF lock for /refresh, /logout, 403)                             │
-│   │    db/session.py: get_db (one SQLAlchemy Session per request)                                 │
-│   ▼                                                                                               │
-│ Services (app/services/)  auth_service · user_service · role_service · oauth_service              │
-│   (business + security rules: scope 404, fields 403, escalation 403, rotation, reuse; COMMIT)     │
-│   │                         uses core/: config · security · cookies · principal · oauth           │
-│   ▼                                                                                               │
-│ Repositories (app/repositories/)  user_repo · role_repo · token_repo · identity_repo ·      │
-│                                   department_repo                                                 │
-│   ▼                                                                                               │
-│ SQLAlchemy ORM: models (app/models/) + Session/engine (app/db/session.py)                         │
-└───┬───────────────────────────────────────────────────────────────────────┬───────────────────────┘
-    │ SQL over psycopg 3 (connection pool)                                  │ HTTPS (Authlib + httpx)
-    ▼                                                                       ▼
-┌─────────────────────────── POSTGRESQL (db_auth) ───────────┐   ┌──── GOOGLE (accounts.google.com) ───┐
-│ users · departments · roles · permissions · user_roles ·   │   │ discovery doc · authorize · token ·  │
-│ role_permissions · refresh_tokens (sessions) ·             │   │ JWKS keys (ID-token signatures)      │
-│ user_identities · alembic_version                          │   └─────────────────────────────────────┘
-└────────────────────────────────────────────────────────────┘
+```mermaid
+flowchart TB
+    subgraph BROWSER["Browser — http://127.0.0.1:8000"]
+        PAGES["index.html + js/auth.js<br/>app.html + js/app.js<br/>css/style.css"]
+        APIJS["js/api.js<br/>accessToken in memory · shared refresh Promise · Web Lock"]
+        JAR[("Cookie jar<br/>refresh_token: HttpOnly, Strict, Path=/api/auth<br/>oauth_session: HttpOnly, Lax, Path=/api/auth/oauth, 10 min")]
+        PAGES --> APIJS
+    end
+
+    subgraph FASTAPI["FastAPI app — app/main.py, run by Uvicorn"]
+        MW["Middleware and app setup<br/>SessionMiddleware (oauth_session) · 422 handler · StaticFiles at /"]
+        ROUTERS["Routers — app/routers/<br/>health · auth · me · users · roles · google"]
+        DEPS["Dependencies — app/dependencies/<br/>AUTHENTICATION: oauth2_scheme → get_current_user (401)<br/>AUTHORIZATION: get_principal → require_any_permission (403)<br/>check_origin (403) · get_db (one Session per request)"]
+        SERVICES["Services — app/services/<br/>auth_service · user_service · role_service · oauth_service<br/>scope 404 · fields 403 · escalation 403 · rotation · reuse · COMMIT"]
+        CORE["core/<br/>config · security · cookies · principal · oauth"]
+        REPOS["Repositories — app/repositories/<br/>user_repo · role_repo · token_repo · identity_repo · department_repo"]
+        ORM["SQLAlchemy ORM<br/>models (app/models/) + Session/engine (app/db/session.py)"]
+        MW --> ROUTERS --> DEPS --> SERVICES --> REPOS --> ORM
+        SERVICES -. "uses" .-> CORE
+    end
+
+    DB[("PostgreSQL — db_auth<br/>users · departments · roles · permissions<br/>user_roles · role_permissions<br/>refresh_tokens (sessions) · user_identities")]
+    GOOGLE["Google — accounts.google.com<br/>discovery document · authorize · token · JWKS keys"]
+
+    APIJS <-- "request: JSON or form data, Authorization: Bearer<br/>response: JSON, Set-Cookie, 302/303 redirects" --> MW
+    JAR -. "cookies sent automatically" .-> MW
+    ORM -- "SQL via psycopg 3 (connection pool)" --> DB
+    CORE -- "HTTPS via Authlib + httpx" --> GOOGLE
 ```
 
 ### Responsibilities
@@ -83,18 +72,30 @@
 
 ### How information travels (one authenticated request)
 
-```
-app.js ──api("/api/users")──▶ api.js adds "Authorization: Bearer eyJ…" ──fetch──▶ Uvicorn ──▶ FastAPI routing
-   ──▶ routers/users.py list_users  (needs principal, db)
-        ├─ get_db()                          → Session
-        ├─ oauth2_scheme                     → token string            (missing → 401)
-        ├─ get_current_user(token, db)       → User                    (bad/expired/inactive → 401)
-        ├─ get_principal(user, db)           → Principal(user, {codes})
-        └─ checker(principal)                → Principal               (no permission → 403)
-   ──▶ user_service.list_visible_users(db, principal) → list[User]
-        └─ user_repo.list_users / list_users_in_department → SELECT … → rows → User objects
-   ◀── response_model=list[UserOut] filters fields → JSON 200
-app.js ◀── res.json() → loadUsers builds rows with textContent
+```mermaid
+sequenceDiagram
+    participant APP as app.js
+    participant API as api.js
+    participant R as routers/users.py list_users
+    participant D as dependencies/auth.py
+    participant S as user_service
+    participant REPO as user_repo
+    participant DB as PostgreSQL
+    APP->>API: api("/api/users")
+    API->>R: GET /api/users + Authorization Bearer token
+    R->>D: get_db, then oauth2_scheme (missing header = 401)
+    D->>DB: get_current_user - SELECT users WHERE id (invalid, expired or inactive = 401)
+    D->>DB: get_principal - SELECT permission codes (join)
+    D-->>R: checker returns Principal (no matching code = 403)
+    R->>S: list_visible_users(db, principal)
+    S->>REPO: list_users or list_users_in_department
+    REPO->>DB: SELECT users ... ORDER BY id
+    DB-->>REPO: rows
+    REPO-->>S: list of User objects
+    S-->>R: list of User objects
+    R-->>API: 200 JSON, filtered by response_model list[UserOut]
+    API-->>APP: Response
+    APP->>APP: loadUsers builds the table with textContent
 ```
 
 ---
@@ -103,19 +104,23 @@ app.js ◀── res.json() → loadUsers builds rows with textContent
 
 ### The generic chain (real names)
 
-```
-frontend/js/app.js ── api() in frontend/js/api.js ── HTTP ──▶ app/main.py (router lookup)
-  ──▶ app/routers/<file>.py  <route function>
-        ├─ app/db/session.py            get_db()
-        ├─ app/dependencies/auth.py     get_current_user() → get_principal() → require_any_permission(...).checker()
-        │     ├─ app/core/security.py   decode_access_token()
-        │     └─ app/repositories/user_repo.py  get_permission_codes()
-        └─ app/dependencies/origin.py   check_origin()          (only /refresh, /logout)
-  ──▶ app/services/<file>.py  <service function>     (rules; HTTPException on failure; db.commit())
-        └─ app/repositories/<file>.py  <query function>  ──▶ SQLAlchemy ──▶ PostgreSQL
-  ◀── service returns ORM object / Pydantic model / tuple
-  ◀── route returns it; FastAPI applies response_model (allowlist) → JSON (+ Set-Cookie)
-  ◀── api.js returns Response → app.js updates the DOM with textContent
+```mermaid
+flowchart TD
+    A["frontend/js/app.js<br/>page logic"] -->|"calls api()"| B["frontend/js/api.js<br/>adds Authorization: Bearer"]
+    B -->|"HTTP request"| C["app/main.py<br/>finds the matching route"]
+    C --> D["app/routers/*.py<br/>route function"]
+    D --> E["app/db/session.py<br/>get_db()"]
+    D --> F["app/dependencies/auth.py<br/>get_current_user → get_principal → checker"]
+    F --> F1["app/core/security.py<br/>decode_access_token()"]
+    F --> F2["app/repositories/user_repo.py<br/>get_permission_codes()"]
+    D --> G["app/dependencies/origin.py<br/>check_origin() — only /refresh and /logout"]
+    D --> H["app/services/*.py<br/>rules · HTTPException on failure · db.commit()"]
+    H --> I["app/repositories/*.py<br/>query functions"]
+    I --> J["SQLAlchemy"]
+    J --> K[("PostgreSQL")]
+    H -->|"returns ORM object, Pydantic model or tuple"| D
+    D -->|"response_model filters fields → JSON (+ Set-Cookie)"| B
+    B -->|"Response"| A
 ```
 
 ### Endpoint map
@@ -156,13 +161,21 @@ become UPDATEs), `dependencies/auth.py` (`db.get(User, …)` in `get_current_use
 
 ### How errors travel back to the frontend
 
-```
-service raises HTTPException(403, "You may not change: is_active")
-  → FastAPI stops the request, rolls nothing forward (no commit happened)
-  → get_db's finally: db.close()  (uncommitted work discarded, connection back to pool)
-  → HTTP 403 {"detail": "You may not change: is_active"}
-  → api.js returns the Response unchanged (it only reacts to 401)
-  → app.js submit handler: !res.ok → showEditError(await res.json()) → textContent in #edit-error
+```mermaid
+sequenceDiagram
+    participant APP as app.js (Save button)
+    participant API as api.js
+    participant R as users.py update_user
+    participant S as user_service.update_user
+    participant G as get_db
+    APP->>API: api PATCH /api/users/7 with is_active false
+    API->>R: PATCH request
+    R->>S: update_user(db, principal, 7, data)
+    S-->>R: raises HTTPException 403 "You may not change: is_active"
+    Note over G: db.close() - nothing was committed, so nothing is saved
+    R-->>API: 403 with detail "You may not change: is_active"
+    API-->>APP: Response unchanged (api.js only reacts to 401)
+    APP->>APP: showEditError writes detail into #edit-error with textContent
 ```
 | Status | Typical source | Frontend reaction |
 |---|---|---|
@@ -182,21 +195,32 @@ Each flow ends with an **execution card**. "S/I/U/D" = SELECT / INSERT / UPDATE 
 
 ### Flow 1 — User registration
 
-```
-Swagger/curl          routers/auth.py         services/auth_service.py        repositories              PostgreSQL
-    │ POST /api/auth/register {email, full_name, password}
-    │───────────────────────▶ register(data, db)
-    │                (Pydantic RegisterRequest: 422 if invalid)
-    │                           │──register_user(db, data)──▶
-    │                           │                  user_repo.get_by_email ──────────────────▶ SELECT users WHERE email
-    │                           │                  (found → 409)
-    │                           │                  role_repo.get_by_name("employee") ────────▶ SELECT roles WHERE name
-    │                           │                  hash_password(password)  (Argon2id, in Python)
-    │                           │                  user_repo.add_user → add + flush ─────────▶ INSERT users … RETURNING id
-    │                           │                  user_repo.add_user_role ──────────────────▶ (pending)
-    │                           │                  db.commit() ───────────────────────────────▶ INSERT user_roles; COMMIT
-    │                           │                  db.refresh(user) ──────────────────────────▶ SELECT users WHERE id
-    │◀── 201 UserOut JSON (no password_hash)
+```mermaid
+sequenceDiagram
+    participant C as Swagger or curl
+    participant R as routers/auth.py register
+    participant S as auth_service.register_user
+    participant REPO as user_repo and role_repo
+    participant DB as PostgreSQL
+    C->>R: POST /api/auth/register with email, full_name, password
+    Note over R: RegisterRequest validation (422 if invalid)
+    R->>S: register_user(db, data)
+    S->>REPO: user_repo.get_by_email
+    REPO->>DB: SELECT users WHERE email
+    alt email already registered
+        S-->>C: 409 Email already registered
+    else new email
+        S->>REPO: role_repo.get_by_name("employee")
+        REPO->>DB: SELECT roles WHERE name
+        S->>S: hash_password (Argon2id, in Python)
+        S->>REPO: user_repo.add_user (add + flush)
+        REPO->>DB: INSERT users ... RETURNING id
+        S->>REPO: user_repo.add_user_role (pending)
+        S->>DB: db.commit() - INSERT user_roles, COMMIT
+        S->>DB: db.refresh(user) - SELECT users WHERE id
+        S-->>R: User object
+        R-->>C: 201 UserOut JSON (no password_hash)
+    end
 ```
 | Item | Value |
 |---|---|
@@ -311,16 +335,17 @@ No database access. Google sign-in does **not** return an access token; the brow
 
 ### Flow 5 — Access-token validation
 
-```
-Request with  Authorization: Bearer <jwt>
-  └─ oauth2_scheme (FastAPI)            header missing / not "Bearer" → 401 {"detail":"Not authenticated"}
-  └─ get_current_user(token, db)
-       └─ decode_access_token(token)    signature (HS256, JWT_SECRET_KEY) · exp · required claims · type=="access"
-             ExpiredSignatureError       → 401 "Token expired"
-             InvalidTokenError           → 401 "Invalid token"
-       └─ db.get(User, int(sub))         SELECT users WHERE id = :id
-             None or is_active false     → 401 "Credentials no longer valid"
-       └─ returns User
+```mermaid
+flowchart TD
+    A["Request with header<br/>Authorization: Bearer token"] --> B{"oauth2_scheme:<br/>Bearer header present?"}
+    B -- "no" --> X1["401 Not authenticated"]
+    B -- "yes" --> C["get_current_user → decode_access_token<br/>HS256 signature · exp · required claims · type = access"]
+    C -- "ExpiredSignatureError" --> X2["401 Token expired"]
+    C -- "InvalidTokenError" --> X3["401 Invalid token"]
+    C -- "valid" --> D["db.get(User, int(sub))<br/>SELECT users WHERE id"]
+    D --> E{"user exists<br/>and is_active?"}
+    E -- "no" --> X4["401 Credentials no longer valid"]
+    E -- "yes" --> F["returns User → endpoint or get_principal"]
 ```
 | Item | Value |
 |---|---|
@@ -391,16 +416,25 @@ sequenceDiagram
 
 ### Flow 8 — Refresh-token reuse detection
 
-```
-Attacker (curl) sends an OLD token that was already rotated or logged out
-  → refresh(db, raw)
-      SELECT … FOR UPDATE           → row found, revoked_at IS NOT NULL
-      token_repo.revoke_all_for_user(db, row.user_id, now)
-          UPDATE refresh_tokens SET revoked_at = :now
-          WHERE user_id = :uid AND revoked_at IS NULL      ← kills EVERY active session of the user
-      db.commit()                   ← commit BEFORE raising, or the UPDATE would be rolled back
-      raise 401 "Refresh token reuse detected; please log in again"
-Real user's next refresh → their (now revoked) token → same branch → 401 → login page
+```mermaid
+sequenceDiagram
+    participant A as Attacker (curl)
+    participant R as auth.py refresh route
+    participant S as auth_service.refresh
+    participant DB as PostgreSQL
+    participant U as Real user (api.js)
+    A->>R: POST /api/auth/refresh with an OLD, already-rotated token
+    R->>S: refresh(db, raw)
+    S->>DB: SELECT refresh_tokens WHERE token_hash FOR UPDATE
+    DB-->>S: row found, revoked_at is set
+    S->>DB: revoke_all_for_user - UPDATE refresh_tokens SET revoked_at WHERE user_id AND revoked_at IS NULL
+    S->>DB: COMMIT (before raising, or the UPDATE would roll back)
+    S-->>A: 401 Refresh token reuse detected, please log in again
+    U->>R: POST /api/auth/refresh with the current token
+    R->>S: refresh(db, raw)
+    S->>DB: SELECT ... FOR UPDATE
+    DB-->>S: row now revoked (by the UPDATE above)
+    S-->>U: 401 - every session of this user must log in again
 ```
 | Item | Value |
 |---|---|
@@ -412,14 +446,30 @@ Real user's next refresh → their (now revoked) token → same branch → 401 �
 
 ### Flow 9 — Logout
 
-```
-app.js  #logout click → api.js logout(): accessToken = null → fetch POST /api/auth/logout (cookie + Origin)
-  → routers/auth.py logout: check_origin → auth_service.logout(db, raw)
-        no cookie → return
-        SELECT … FOR UPDATE by hash → if active: UPDATE revoked_at = now → COMMIT
-  → clear_refresh_cookie(response) → Set-Cookie refresh_token=""; Max-Age=0; Path=/api/auth
-  → 204
-app.js → toLogin() → index.html → auth.js refreshAccessToken() → 401 "No refresh token" → form stays
+```mermaid
+sequenceDiagram
+    participant APP as app.js
+    participant API as api.js logout()
+    participant LO as auth.py logout route
+    participant S as auth_service.logout
+    participant DB as PostgreSQL
+    participant IDX as index.html (auth.js)
+    participant RF as auth.py refresh route
+    APP->>API: Log out button clicked
+    API->>API: accessToken = null
+    API->>LO: POST /api/auth/logout (cookie + Origin header)
+    LO->>LO: check_origin (403 if foreign)
+    LO->>S: logout(db, raw)
+    alt no cookie
+        S-->>LO: return (nothing to do)
+    else cookie present
+        S->>DB: SELECT refresh_tokens WHERE token_hash FOR UPDATE
+        S->>DB: UPDATE revoked_at = now (row kept, not deleted), COMMIT
+    end
+    LO-->>API: 204 + Set-Cookie refresh_token expired (Path=/api/auth)
+    APP->>IDX: toLogin() opens the login page
+    IDX->>RF: refreshAccessToken() - POST /api/auth/refresh
+    RF-->>IDX: 401 No refresh token, so the login form stays
 ```
 | Item | Value |
 |---|---|
@@ -436,21 +486,28 @@ app.js → toLogin() → index.html → auth.js refreshAccessToken() → 401 "No
 
 ### Flow 10 — Account deactivation
 
-```
-Admin: Edit dialog → untick "Active" → Save
-  app.js submit handler → collectChanges → {"is_active": false}
-  → api(PATCH /api/users/{id}) → routers/users.py update_user
-      require_any_permission("users:update:all","users:update:dept") → Principal
-  → user_service.update_user: get_visible_user (scope) → not self → editable_fields = ADMIN_FIELDS
-      → "is_active" allowed → setattr(target, "is_active", False) → COMMIT
-         UPDATE users SET is_active=false, updated_at=now() WHERE id = :id
-  → 200 UserOut → dialog closes → loadUsers(me) → row shows "Deactivated"
-
-Deactivated user, any tab:
-  next API call → get_current_user → 401 "Credentials no longer valid"
-  → api.js refreshAccessToken → auth_service.refresh → user inactive → UPDATE that row revoked_at; COMMIT → 401
-  → app.js toLogin()
-  password login → 403 "This account is deactivated."   Google → /?error=deactivated
+```mermaid
+sequenceDiagram
+    participant ADM as Admin (app.js Edit dialog)
+    participant R as users.py update_user
+    participant S as user_service.update_user
+    participant DB as PostgreSQL
+    participant N as Deactivated user's browser (api.js)
+    participant ANY as any protected endpoint
+    participant RF as auth.py refresh route
+    ADM->>R: PATCH /api/users/{id} with is_active false
+    R->>R: require_any_permission - users:update:all or users:update:dept
+    R->>S: update_user(db, principal, id, data)
+    S->>S: get_visible_user, not self, editable_fields = ADMIN_FIELDS
+    S->>DB: UPDATE users SET is_active = false, updated_at = now(), COMMIT
+    R-->>ADM: 200 UserOut - table reloads and shows Deactivated
+    N->>ANY: next API call with the old access token
+    ANY->>DB: get_current_user - SELECT users WHERE id
+    ANY-->>N: 401 Credentials no longer valid
+    N->>RF: refreshAccessToken() - POST /api/auth/refresh
+    RF->>DB: user inactive - UPDATE that refresh row revoked_at, COMMIT
+    RF-->>N: 401, so app.js calls toLogin()
+    Note over N: Password login now returns 403, Google sign-in returns ?error=deactivated
 ```
 | Item | Value |
 |---|---|
@@ -468,38 +525,27 @@ Deactivated user, any tab:
 
 ### The order of checks
 
-```
-                 HTTP request
-                      │
-      ┌───────────────▼────────────────┐
-      │ Pydantic: body / path / form   │──invalid──▶ 422  (custom handler, no "input")
-      └───────────────┬────────────────┘
-      ┌───────────────▼────────────────┐
-  1   │ oauth2_scheme: Bearer header?  │──missing──▶ 401 "Not authenticated"
-      └───────────────┬────────────────┘
-      ┌───────────────▼────────────────┐
-  1   │ get_current_user: JWT valid?   │──expired/invalid──▶ 401
-      │   user exists AND is_active?   │──no──▶ 401 "Credentials no longer valid"
-      └───────────────┬────────────────┘
-      ┌───────────────▼────────────────┐
-  2   │ get_principal → checker:       │
-      │   has_any(required codes)?     │──no──▶ 403 "You do not have permission to do this"
-      └───────────────┬────────────────┘
-      ┌───────────────▼────────────────┐
-  3   │ service scope: can_see / list  │──out of scope──▶ 404 "User not found" (single) / fewer rows (list)
-      └───────────────┬────────────────┘
-      ┌───────────────▼────────────────┐
-  3b  │ self guard (update/roles)      │──self──▶ 403
-      └───────────────┬────────────────┘
-      ┌───────────────▼────────────────┐
-  4   │ field check: editable_fields   │──forbidden field──▶ 403 "You may not change: …"
-      │ escalation: roles != employee  │──without roles:manage──▶ 403
-      └───────────────┬────────────────┘
-      ┌───────────────▼────────────────┐
-      │ data checks: dept/role exists, │──no──▶ 400 ;  duplicate email ──▶ 409
-      │ email unique                   │
-      └───────────────┬────────────────┘
-                 commit → 200/201
+```mermaid
+flowchart TD
+    REQ["HTTP request"] --> V{"Pydantic:<br/>body, path, form valid?"}
+    V -- "no" --> E422["422 - custom handler, submitted values not echoed"]
+    V -- "yes" --> A1{"1 · oauth2_scheme:<br/>Bearer header?"}
+    A1 -- "no" --> E401a["401 Not authenticated"]
+    A1 -- "yes" --> A2{"1 · get_current_user:<br/>JWT valid AND user active?"}
+    A2 -- "no" --> E401b["401 Token expired / Invalid token /<br/>Credentials no longer valid"]
+    A2 -- "yes" --> P{"2 · get_principal → checker:<br/>has a required permission?"}
+    P -- "no" --> E403a["403 You do not have permission to do this"]
+    P -- "yes" --> SC{"3 · scope:<br/>can_see / list_visible_users"}
+    SC -- "single record out of scope" --> E404["404 User not found"]
+    SC -- "list" --> FEW["only rows in scope are returned"]
+    SC -- "in scope" --> SELF{"3b · editing yourself?"}
+    SELF -- "yes" --> E403b["403 Use PATCH /api/me … /<br/>You cannot change your own roles"]
+    SELF -- "no" --> FLD{"4 · fields allowed for this role?<br/>roles assigned without roles:manage?"}
+    FLD -- "no" --> E403c["403 You may not change: … /<br/>Assigning roles requires roles:manage"]
+    FLD -- "yes" --> DATA{"data checks:<br/>department / role exists? email unique?"}
+    DATA -- "unknown department or role" --> E400["400"]
+    DATA -- "duplicate email" --> E409["409"]
+    DATA -- "ok" --> OK["commit → 200 / 201"]
 ```
 ⚠️ Strictly, FastAPI resolves the body/path validation and the dependencies together *before* the endpoint
 runs, so a request that is both unauthenticated **and** malformed may get either 401 or 422. Everything
@@ -745,13 +791,6 @@ erDiagram
     }
 ```
 
-Plain-text version:
-```
-departments 1 ──< users >── user_roles >── 1 roles 1 ──< role_permissions >── 1 permissions
-                  │ 1
-                  ├──< refresh_tokens
-                  └──< user_identities        (──< = "one to many")
-```
 
 ### When each SQL operation happens
 
@@ -924,12 +963,25 @@ No UPDATE runs in any case.
 | A `users:create`-only role creating an admin | `create_user` escalation check | 403 |
 
 **14. Two browser tabs attempt token refresh simultaneously.**
-```
-Tab A: navigator.locks.request("auth-poc-refresh") → acquires → POST /refresh (cookie T1)
-Tab B: navigator.locks.request(...)                → waits
-Server: A's request: SELECT … FOR UPDATE T1 → revoke T1, insert T2 → COMMIT → Set-Cookie T2
-Tab A: response received → cookie jar now holds T2 → lock released
-Tab B: acquires → POST /refresh (cookie T2, the NEW one) → revoke T2, insert T3 → OK
+```mermaid
+sequenceDiagram
+    participant A as Tab A (api.js)
+    participant L as Web Lock auth-poc-refresh
+    participant B as Tab B (api.js)
+    participant S as auth_service.refresh
+    participant J as Browser cookie jar
+    A->>L: request the lock
+    L-->>A: granted
+    B->>L: request the lock (waits)
+    A->>S: POST /api/auth/refresh with cookie T1
+    S->>S: SELECT T1 FOR UPDATE, revoke T1, insert T2, COMMIT
+    S-->>A: 200 + Set-Cookie T2
+    A->>J: cookie jar now holds T2
+    A->>L: release the lock
+    L-->>B: granted
+    B->>S: POST /api/auth/refresh with cookie T2 (the new one)
+    S->>S: revoke T2, insert T3, COMMIT
+    S-->>B: 200 + Set-Cookie T3
 ```
 Inside one tab, simultaneous 401s share the single `refreshing` Promise (one request). Without these
 protections, B would send T1 after A had revoked it → reuse detection → both tabs logged out. On the server,
