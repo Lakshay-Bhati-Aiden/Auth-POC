@@ -1,0 +1,1330 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Auth POC Explorer</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a technical reference an engineer studies and shows to their lead
+   IDEA a precision instrument: one long scale of layers with a pointer travelling across it
+   PICTURE the request path drawn large, browser to PostgreSQL, an orange token moving station to station
+   COLOUR aluminium ground, black ink, white stations, one orange pointer; graphite at night
+   TYPE Geist 600 titles + Geist text, Geist Mono for code and SQL
+   LAYOUT title and tabs, controls, the full-width diagram, then detail beside code; phone: stacked, diagram scrolls sideways */
+:root{color-scheme:light dark;--bg:light-dark(#e9eaec,#141517);--ink:light-dark(#111214,#ececee);--mute:light-dark(#575b62,#a2a6ad);--card:light-dark(#ffffff,#1e2023);--lane:light-dark(#dfe1e4,#191b1e);--line:light-dark(#b4b8be,#3b3e43);--acc:#ff4f00;--soft:light-dark(#ffe2d4,#3d2216);--code:light-dark(#f7f7f8,#0f1012)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Geist,system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
+.wrap{max-width:1272px;margin:0 auto;padding:0 max(16px,2.5vw)}
+header{padding:28px 0 8px}
+h1{font-size:clamp(30px,4vw,44px);line-height:1.05;letter-spacing:-.02em;font-weight:600;margin:0 0 8px;text-wrap:balance}
+.lede{margin:0;max-width:72ch;color:var(--mute)}
+.tabs{display:flex;flex-wrap:wrap;gap:6px;margin:18px 0 0}
+.tabs button,.chip,.ctl{font:inherit;font-size:15px;min-height:44px;padding:8px 16px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+.tabs button[aria-selected=true],.chip[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.chip{font-size:14px;min-height:40px;padding:6px 12px;border-radius:999px}
+button:focus-visible,.node:focus-visible,.tbl:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.bar{display:grid;gap:10px;margin:18px 0 12px}
+.row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.lbl{font-size:13px;color:var(--mute);margin-right:4px;white-space:nowrap}
+.ctl{min-width:44px;font-weight:500}
+.ctl.go{background:var(--acc);border-color:var(--acc);color:#fff}
+.count{font-size:14px;color:var(--mute);font-variant-numeric:tabular-nums;white-space:nowrap}
+.prog{flex:1 1 160px;height:6px;border-radius:3px;background:var(--line);overflow:hidden;min-width:120px}
+.prog i{display:block;height:100%;background:var(--acc);width:0;transition:width .3s}
+.fig{overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:12px}
+.fig svg{display:block;width:100%;min-width:1040px;height:auto}
+svg text{font-family:Geist,system-ui,sans-serif;fill:var(--ink)}
+.lane rect{fill:var(--lane)}
+.lane text{font-size:12px;font-weight:600;fill:var(--mute)}
+.node{cursor:pointer}
+.node rect{fill:var(--card);stroke:var(--line);stroke-width:1.2;transition:fill .25s,stroke .25s}
+.node .t{font-size:13px;font-weight:600}
+.node .s{font-size:11px;fill:var(--mute)}
+.node:hover rect{stroke:var(--ink)}
+.node.seen rect{stroke:var(--ink);stroke-width:1.5}
+.node.sel rect,.node.on rect{fill:var(--soft);stroke:var(--acc);stroke-width:2.6}
+.edge{fill:none;stroke-width:1.6}
+.edge.past{stroke:var(--mute);opacity:.55}
+.edge.cur,.edge.call{stroke:var(--acc);stroke-width:2.4}
+.edge.by{stroke:var(--ink);stroke-dasharray:5 4;opacity:.7}
+.elab{font-size:11px;fill:var(--mute);paint-order:stroke;stroke:var(--card);stroke-width:4px}
+#tok{fill:var(--acc);stroke:var(--card);stroke-width:2.5;transform-box:fill-box;transform-origin:center}
+#tok.pulse{animation:pl .55s ease-out}
+@keyframes pl{0%{transform:scale(1.9)}100%{transform:scale(1)}}
+.tbl{cursor:pointer}
+.tbl .hd{fill:var(--ink)}
+.tbl .hdt{fill:var(--bg);font-size:13px;font-weight:600}
+.tbl .bd{fill:var(--card);stroke:var(--line)}
+.tbl.sel .bd{stroke:var(--acc);stroke-width:2.6}
+.tbl .cn{font-size:12px}
+.tbl .ct{font-size:11px;fill:var(--mute)}
+.tbl .kf{font-size:10px;font-weight:600;fill:var(--acc)}
+.detail{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:16px;margin:16px 0}
+.pane{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px 20px}
+.pane h2{font-size:22px;line-height:1.2;letter-spacing:-.01em;margin:0 0 8px;font-weight:600}
+.meta{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:14px;color:var(--mute);margin-bottom:10px}
+.pill{display:inline-block;padding:2px 10px;border-radius:999px;font-weight:600;font-size:13px;background:var(--ink);color:var(--bg);white-space:nowrap}
+.pill.err{background:var(--acc);color:#fff}
+.where{font-family:"Geist Mono",ui-monospace,Consolas,monospace;font-size:13px;overflow-wrap:anywhere}
+.pane p{margin:0 0 10px}
+.fl{margin:6px 0 0;padding:0;list-style:none;display:grid;gap:6px}
+.fl li{font-size:15px}
+.fl code{font-family:"Geist Mono",ui-monospace,Consolas,monospace;font-size:13px;background:var(--code);border:1px solid var(--line);border-radius:5px;padding:1px 5px}
+.links{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 10px}
+.links button{font:inherit;font-size:13px;padding:4px 10px;min-height:32px;border-radius:999px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+.sub{font-size:13px;font-weight:600;color:var(--mute);margin:12px 0 4px}
+.ch{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0 0 6px}
+.ch span{font-family:"Geist Mono",ui-monospace,Consolas,monospace;font-size:12px;color:var(--mute);overflow-wrap:anywhere}
+.copy{font:inherit;font-size:13px;padding:4px 10px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer;min-height:32px}
+pre{margin:0 0 12px;background:var(--code);border:1px solid var(--line);border-radius:8px;padding:12px 14px;font:13px/1.5 "Geist Mono",ui-monospace,Consolas,monospace;overflow-x:auto;white-space:pre}
+pre.sql{border-left:0;background:var(--soft)}
+.empty{color:var(--mute);font-size:14px;margin:0}
+.steps{margin:0 0 32px;padding:0;list-style:none;display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:6px;counter-reset:s}
+.steps button{width:100%;text-align:left;font:inherit;font-size:14px;line-height:1.35;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer;display:flex;gap:8px;align-items:flex-start;min-height:44px}
+.steps button::before{counter-increment:s;content:counter(s);font-variant-numeric:tabular-nums;color:var(--mute);min-width:1.6em}
+.steps button[aria-current=true]{background:var(--soft);border-color:var(--acc)}
+.steps .pill{margin-left:auto;font-size:12px}
+.note{font-size:13px;color:var(--mute);margin:8px 0 0}
+footer{font-size:13px;color:var(--mute);padding:0 0 28px}
+[hidden]{display:none!important}
+@media(max-width:900px){.detail{grid-template-columns:minmax(0,1fr)}}
+@media(prefers-reduced-motion:reduce){#tok.pulse{animation:none}.prog i,.node rect{transition:none}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1>Auth POC Explorer</h1>
+  <p class="lede">Step through every request the app handles and watch it travel from the browser to PostgreSQL and back. Click any box for its file, functions and real code. Every name here comes from the project's source.</p>
+  <div class="tabs" role="tablist" aria-label="Views">
+    <button id="t-flows" role="tab" data-tab="flows">Flow player</button>
+    <button id="t-architecture" role="tab" data-tab="architecture">Architecture</button>
+    <button id="t-database" role="tab" data-tab="database">Database</button>
+  </div>
+</header>
+
+<section id="flowbar" class="bar" aria-label="Flow controls">
+  <div class="row"><span class="lbl">Flow</span><div class="row" id="flowchips"></div></div>
+  <div class="row"><span class="lbl">Scenario</span><div class="row" id="varchips"></div></div>
+  <div class="row">
+    <button class="ctl" id="b-prev" aria-label="Previous step">←</button>
+    <button class="ctl go" id="b-play">Play</button>
+    <button class="ctl" id="b-next" aria-label="Next step">→</button>
+    <button class="ctl" id="b-reset">Restart</button>
+    <span class="count" id="count"></span>
+    <div class="prog" aria-hidden="true"><i id="progi"></i></div>
+  </div>
+</section>
+<p class="note" id="archnote" hidden>Orange arrows: what the selected box calls. Dashed arrows: what calls it.</p>
+
+<figure class="fig" id="figdia" style="margin:0">
+  <svg id="dia" viewBox="0 0 1240 548" role="img" aria-label="Auth POC architecture: browser, routers, dependencies, services, repositories, PostgreSQL and Google, with core modules underneath"></svg>
+</figure>
+<figure class="fig" id="figer" style="margin:12px 0 0" hidden>
+  <svg id="er" viewBox="0 0 1160 490" role="img" aria-label="Database tables and their foreign keys"></svg>
+</figure>
+
+<div class="detail">
+  <div class="pane" aria-live="polite">
+    <h2 id="ptitle"></h2>
+    <div class="meta" id="pmeta"></div>
+    <div id="pbody"></div>
+  </div>
+  <div class="pane">
+    <div id="pcode"></div>
+  </div>
+</div>
+<ol class="steps" id="slist" aria-label="All steps of this flow"></ol>
+<footer>Keyboard: ← and → step through a flow. Status colours: black = success, orange = the request was stopped.</footer>
+</div>
+
+<!-- Real code from the repository, shown in the code pane -->
+<script type="text/plain" id="c-auth-submit" data-f="frontend/js/auth.js">
+const res = await fetch("/api/auth/login", {
+  method: "POST",
+  body: new URLSearchParams({ username: form.email.value, password: form.password.value }),
+});
+if (res.ok) return location.replace("/app.html"); // cookie is set; app.html gets its own token
+errorBox.textContent = res.status === 403 ? "This account is deactivated." : "Invalid email or password.";
+</script>
+<script type="text/plain" id="c-login-route" data-f="app/routers/auth.py">
+@router.post("/login", response_model=TokenOut)
+def login(response: Response, form: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get_db)):
+    access_token, refresh_token = auth_service.login(db, form.username, form.password)
+    set_refresh_cookie(response, refresh_token)
+    return TokenOut(access_token=access_token, expires_in=settings.access_token_expire_minutes * 60)
+</script>
+<script type="text/plain" id="c-login-bad" data-f="app/services/auth_service.py · login">
+    user = user_repo.get_by_email(db, email.strip().lower())
+
+    if user is None or user.password_hash is None:
+        verify_password(password, _DUMMY_HASH)
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid email or password",
+                            headers={"WWW-Authenticate": "Bearer"})
+
+    if not verify_password(password, user.password_hash):
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid email or password",
+                            headers={"WWW-Authenticate": "Bearer"})
+</script>
+<script type="text/plain" id="c-verify" data-f="app/core/security.py">
+_hasher = PasswordHasher()
+
+
+def verify_password(password: str, password_hash: str) -> bool:
+    try:
+        return _hasher.verify(password_hash, password)
+    except (VerificationError, InvalidHashError):
+        return False
+</script>
+<script type="text/plain" id="c-inactive" data-f="app/services/auth_service.py · login">
+    if not user.is_active:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Account is deactivated")
+</script>
+<script type="text/plain" id="c-login-ok" data-f="app/services/auth_service.py · login">
+    if needs_rehash(user.password_hash):
+        user.password_hash = hash_password(password)
+    user.last_login_at = datetime.now(timezone.utc)
+    refresh_token = issue_refresh_token(db, user.id)
+    db.commit()
+    return create_access_token(user.id), refresh_token
+</script>
+<script type="text/plain" id="c-newtoken" data-f="app/core/security.py">
+def hash_refresh_token(raw: str) -> str:
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def new_refresh_token() -> tuple[str, str]:
+    """Returns (raw token for the cookie, SHA-256 hash for the database)."""
+    raw = secrets.token_urlsafe(32)
+    return raw, hash_refresh_token(raw)
+</script>
+<script type="text/plain" id="c-issue" data-f="app/services/auth_service.py">
+def issue_refresh_token(db: Session, user_id: int) -> str:
+    raw, token_hash = new_refresh_token()
+    expires_at = datetime.now(timezone.utc) + timedelta(days=settings.refresh_token_expire_days)
+    token_repo.add(db, user_id, token_hash, expires_at)
+    return raw
+</script>
+<script type="text/plain" id="c-jwt" data-f="app/core/security.py">
+def create_access_token(user_id: int) -> str:
+    now = datetime.now(timezone.utc)
+    payload = {
+        "sub": str(user_id),
+        "type": "access",
+        "iat": now,
+        "exp": now + timedelta(minutes=settings.access_token_expire_minutes),
+        "jti": uuid4().hex,
+    }
+    return jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
+</script>
+<script type="text/plain" id="c-decode" data-f="app/core/security.py">
+def decode_access_token(token: str) -> dict:
+    payload = jwt.decode(
+        token,
+        settings.jwt_secret_key,
+        algorithms=[settings.jwt_algorithm],
+        options={"require": ["exp", "iat", "sub", "type"]},
+    )
+    if payload.get("type") != "access":
+        raise jwt.InvalidTokenError("Not an access token")
+    return payload
+</script>
+<script type="text/plain" id="c-cookie" data-f="app/core/cookies.py">
+REFRESH_COOKIE = "refresh_token"
+REFRESH_COOKIE_PATH = "/api/auth"
+
+
+def set_refresh_cookie(response: Response, raw: str) -> None:
+    response.set_cookie(
+        key=REFRESH_COOKIE, value=raw,
+        max_age=settings.refresh_token_expire_days * 24 * 60 * 60,
+        httponly=True, secure=settings.refresh_cookie_secure,
+        samesite="strict", path=REFRESH_COOKIE_PATH,
+    )
+</script>
+<script type="text/plain" id="c-main-load" data-f="frontend/js/app.js">
+async function main() {
+  // Memory is empty on every page load: trade the session cookie for a fresh access token.
+  if (!(await refreshAccessToken())) return toLogin();
+
+  const res = await api("/api/me");
+  if (!res.ok) return toLogin();
+  const me = await res.json();
+</script>
+<script type="text/plain" id="c-refresh-js" data-f="frontend/js/api.js">
+export function refreshAccessToken() {
+  if (!refreshing) {
+    // Tabs of this site take turns, so two tabs never send the same cookie.
+    refreshing = navigator.locks.request("auth-poc-refresh", () => fetch("/api/auth/refresh", { method: "POST" }))
+      .then(async (res) => {
+        accessToken = res.ok ? (await res.json()).access_token : null;
+        return res.ok;
+      })
+      .catch(() => false) // server unreachable: treat as "not refreshed"
+      .finally(() => { refreshing = null; });
+  }
+  return refreshing;
+}
+</script>
+<script type="text/plain" id="c-api" data-f="frontend/js/api.js">
+export async function api(path, options = {}) {
+  const send = () => fetch(path, {
+    ...options,
+    headers: { ...options.headers, ...(accessToken && { Authorization: `Bearer ${accessToken}` }) },
+  });
+  let res = await send();
+  if (res.status === 401 && (await refreshAccessToken())) {
+    res = await send(); // retry ONCE with the new token
+  }
+  return res;
+}
+</script>
+<script type="text/plain" id="c-origin" data-f="app/dependencies/origin.py">
+def check_origin(origin: str | None = Header(default=None)) -> None:
+    """Second CSRF lock for cookie endpoints: reject browser requests from other sites."""
+    if origin is not None and origin not in settings.allowed_origins:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Origin not allowed")
+</script>
+<script type="text/plain" id="c-refresh-route" data-f="app/routers/auth.py">
+@router.post("/refresh", response_model=TokenOut, dependencies=[Depends(check_origin)])
+def refresh(
+    response: Response,
+    raw: str | None = Cookie(default=None, alias=REFRESH_COOKIE),
+    db: Session = Depends(get_db),
+):
+    access_token, new_refresh = auth_service.refresh(db, raw)
+    set_refresh_cookie(response, new_refresh)
+    return TokenOut(access_token=access_token, expires_in=settings.access_token_expire_minutes * 60)
+</script>
+<script type="text/plain" id="c-refresh-start" data-f="app/services/auth_service.py · refresh">
+    if not raw:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "No refresh token")
+    now = datetime.now(timezone.utc)
+    row = token_repo.get_by_hash_for_update(db, hash_refresh_token(raw))
+    if row is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid refresh token")
+</script>
+<script type="text/plain" id="c-for-update" data-f="app/repositories/token_repo.py">
+def get_by_hash_for_update(db: Session, token_hash: str) -> RefreshToken | None:
+    stmt = select(RefreshToken).where(RefreshToken.token_hash == token_hash).with_for_update()
+    return db.scalars(stmt).first()
+</script>
+<script type="text/plain" id="c-reuse" data-f="app/services/auth_service.py · refresh">
+    if row.revoked_at is not None:  # an already-used token came back: assume it was stolen
+        token_repo.revoke_all_for_user(db, row.user_id, now)
+        db.commit()
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Refresh token reuse detected; please log in again")
+    if row.expires_at <= now:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Refresh token expired")
+</script>
+<script type="text/plain" id="c-revoke-all" data-f="app/repositories/token_repo.py">
+def revoke_all_for_user(db: Session, user_id: int, when: datetime) -> None:
+    db.execute(
+        update(RefreshToken)
+        .where(RefreshToken.user_id == user_id, RefreshToken.revoked_at.is_(None))
+        .values(revoked_at=when)
+    )
+</script>
+<script type="text/plain" id="c-rotate" data-f="app/services/auth_service.py · refresh">
+    user = user_repo.get_by_id(db, row.user_id)
+    if user is None or not user.is_active:
+        row.revoked_at = now
+        db.commit()
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Credentials no longer valid")
+
+    row.revoked_at = now  # single use: this token is now spent
+    new_raw = issue_refresh_token(db, user.id)
+    db.commit()
+    return create_access_token(user.id), new_raw
+</script>
+<script type="text/plain" id="c-loadusers" data-f="frontend/js/app.js">
+  const canListUsers = me.permissions.some((p) => p === "users:read:all" || p === "users:read:dept");
+  if (canListUsers) await loadUsers(me);
+
+async function loadUsers(me) {
+  const res = await api("/api/users");
+  if (res.status === 401) return toLogin();
+  if (!res.ok) return; // e.g. 403 if your permissions changed since the page loaded
+</script>
+<script type="text/plain" id="c-users-route" data-f="app/routers/users.py">
+@router.get("", response_model=list[UserOut])
+def list_users(
+    principal: Principal = Depends(require_any_permission("users:read:all", "users:read:dept")),
+    db: Session = Depends(get_db),
+):
+    return user_service.list_visible_users(db, principal)
+</script>
+<script type="text/plain" id="c-current-user" data-f="app/dependencies/auth.py">
+def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)) -> User:
+    try:
+        payload = decode_access_token(token)
+    except jwt.ExpiredSignatureError:
+        raise _unauthorized("Token expired")
+    except jwt.InvalidTokenError:
+        raise _unauthorized("Invalid token")
+
+    user = db.get(User, int(payload["sub"]))
+    if user is None or not user.is_active:
+        raise _unauthorized("Credentials no longer valid")
+    return user
+</script>
+<script type="text/plain" id="c-principal" data-f="app/dependencies/auth.py">
+def get_principal(user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> Principal:
+    codes = user_repo.get_permission_codes(db, user.id)
+    return Principal(user=user, permissions=frozenset(codes))
+
+
+def require_any_permission(*codes: str):
+    """Permission check: let the request in only if the caller has at least one of these codes."""
+
+    def checker(principal: Principal = Depends(get_principal)) -> Principal:
+        if not principal.has_any(*codes):
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "You do not have permission to do this")
+        return principal
+
+    return checker
+</script>
+<script type="text/plain" id="c-perm-query" data-f="app/repositories/user_repo.py">
+def get_permission_codes(db: Session, user_id: int) -> list[str]:
+    stmt = (
+        select(Permission.code)
+        .join(RolePermission, RolePermission.permission_id == Permission.id)
+        .join(UserRole, UserRole.role_id == RolePermission.role_id)
+        .where(UserRole.user_id == user_id)
+        .distinct()
+        .order_by(Permission.code)
+    )
+    return list(db.scalars(stmt))
+</script>
+<script type="text/plain" id="c-list-visible" data-f="app/services/user_service.py">
+def list_visible_users(db: Session, principal: Principal) -> list[User]:
+    """Only the users this caller may see. Anything unexpected → nobody (fail closed)."""
+    if principal.has_any("users:read:all"):
+        return user_repo.list_users(db)
+
+    dept_id = principal.user.department_id
+    if principal.has_any("users:read:dept") and dept_id is not None:
+        return user_repo.list_users_in_department(db, dept_id)
+
+    return []
+</script>
+<script type="text/plain" id="c-collect" data-f="frontend/js/app.js">
+function collectChanges(form, user, fields) {
+  const values = {
+    full_name: form.full_name.value.trim(),
+    phone: form.phone.value.trim() || null,          // empty box → null (clears the value)
+    job_title: form.job_title.value.trim() || null,
+    department_id: form.department_id.value ? Number(form.department_id.value) : null,
+    is_active: form.is_active.checked,
+  };
+  // PATCH: send only allowed fields whose value actually changed.
+  return Object.fromEntries(fields.filter((f) => values[f] !== user[f]).map((f) => [f, values[f]]));
+}
+</script>
+<script type="text/plain" id="c-submit" data-f="frontend/js/app.js">
+  const res = await api(`/api/users/${user.id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(changes),
+  });
+  if (res.status === 401) return toLogin();
+  if (!res.ok) return showEditError(await res.json().catch(() => ({})));
+  $("edit-dialog").close();
+  await loadUsers(me); // reload from the server: it is the source of truth
+</script>
+<script type="text/plain" id="c-visible" data-f="app/services/user_service.py">
+def can_see(principal: Principal, target: User) -> bool:
+    """The single rule for 'may this caller see this user?'"""
+    if principal.has_any("users:read:all"):
+        return True
+    dept_id = principal.user.department_id
+    return (
+        principal.has_any("users:read:dept")
+        and dept_id is not None
+        and target.department_id == dept_id
+    )
+
+
+def get_visible_user(db: Session, principal: Principal, user_id: int) -> User:
+    target = user_repo.get_by_id(db, user_id)
+    if target is None or not can_see(principal, target):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
+    return target
+</script>
+<script type="text/plain" id="c-fields" data-f="app/services/user_service.py">
+ADMIN_FIELDS = frozenset({"full_name", "phone", "job_title", "department_id", "is_active"})
+MANAGER_FIELDS = frozenset({"phone", "job_title"})
+
+    target = get_visible_user(db, principal, user_id)  # 404 if they can't see this user
+    if target.id == principal.user.id:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Use PATCH /api/me to edit your own profile")
+
+    changes = data.model_dump(exclude_unset=True)
+    allowed = editable_fields(principal, target)
+    if not allowed:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "You cannot edit this user")
+    forbidden = sorted(changes.keys() - allowed)
+    if forbidden:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, f"You may not change: {', '.join(forbidden)}")
+</script>
+<script type="text/plain" id="c-update-tail" data-f="app/services/user_service.py · update_user">
+    new_dept = changes.get("department_id")
+    if new_dept is not None and department_repo.get_by_id(db, new_dept) is None:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Department does not exist")
+
+    for field, value in changes.items():  # safe: every key passed both allowlists above
+        setattr(target, field, value)
+    db.commit()
+    return target
+</script>
+<script type="text/plain" id="c-create-guard" data-f="app/services/user_service.py · create_user">
+    names = sorted(set(data.roles))
+    if names != [DEFAULT_ROLE] and not principal.has_any("roles:manage"):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Assigning roles requires roles:manage")
+    if user_repo.get_by_email(db, data.email):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Email already registered")
+    roles = role_service.resolve_roles(db, names)
+    if data.department_id is not None and department_repo.get_by_id(db, data.department_id) is None:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Department does not exist")
+</script>
+<script type="text/plain" id="c-create-tail" data-f="app/services/user_service.py · create_user">
+    user = User(email=data.email, full_name=data.full_name,
+                password_hash=hash_password(data.password), department_id=data.department_id)
+    try:
+        user_repo.add_user(db, user)
+        user_repo.set_user_roles(db, user.id, [role.id for role in roles])
+        db.commit()
+    except IntegrityError:  # two requests with the same email at the same moment
+        db.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, "Email already registered")
+    db.refresh(user)
+    return user
+</script>
+<script type="text/plain" id="c-resolve" data-f="app/services/role_service.py">
+def resolve_roles(db: Session, names: list[str]) -> list[Role]:
+    """Turn role names into Role rows, or 400 if any name doesn't exist."""
+    roles = role_repo.get_by_names(db, names)
+    unknown = sorted(set(names) - {role.name for role in roles})
+    if unknown:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Unknown role(s): {', '.join(unknown)}")
+    return roles
+</script>
+<script type="text/plain" id="c-register" data-f="app/services/auth_service.py">
+def register_user(db: Session, data: RegisterRequest) -> User:
+    if user_repo.get_by_email(db, data.email):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Email already registered")
+
+    role = role_repo.get_by_name(db, DEFAULT_ROLE)
+    if role is None:
+        raise RuntimeError("Seed data missing: the 'employee' role was not found")
+
+    user = User(email=data.email, full_name=data.full_name, password_hash=hash_password(data.password))
+    try:
+        user_repo.add_user(db, user)
+        user_repo.add_user_role(db, user.id, role.id)
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, "Email already registered")
+    db.refresh(user)
+    return user
+</script>
+<script type="text/plain" id="c-register-schema" data-f="app/schemas/auth.py">
+class RegisterRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: EmailStr
+    full_name: str = Field(min_length=1, max_length=120)
+    password: str = Field(min_length=12, max_length=128)
+
+    @model_validator(mode="after")
+    def password_not_email_name(self) -> "RegisterRequest":
+        local_part = self.email.split("@")[0]
+        if len(local_part) >= 3 and local_part in self.password.lower():
+            raise ValueError("Password must not contain the name part of your email")
+        return self
+</script>
+<script type="text/plain" id="c-validation" data-f="app/main.py">
+@app.exception_handler(RequestValidationError)
+async def validation_error_handler(request: Request, exc: RequestValidationError):
+    errors = [{k: v for k, v in e.items() if k not in ("input", "ctx")} for e in exc.errors()]
+    return JSONResponse(status_code=422, content={"detail": errors})
+</script>
+<script type="text/plain" id="c-add-user" data-f="app/repositories/user_repo.py">
+def add_user(db: Session, user: User) -> User:
+    db.add(user)
+    db.flush()
+    return user
+
+
+def add_user_role(db: Session, user_id: int, role_id: int) -> None:
+    db.add(UserRole(user_id=user_id, role_id=role_id))
+</script>
+<script type="text/plain" id="c-logout-js" data-f="frontend/js/api.js + app.js">
+export async function logout() {
+  accessToken = null; // forget it first, even if the request below fails
+  await fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
+}
+
+$("logout").addEventListener("click", async () => {
+  await logout();
+  toLogin();
+});
+</script>
+<script type="text/plain" id="c-logout" data-f="app/services/auth_service.py + app/routers/auth.py">
+def logout(db: Session, raw: str | None) -> None:
+    if not raw:
+        return
+    row = token_repo.get_by_hash_for_update(db, hash_refresh_token(raw))
+    if row is not None and row.revoked_at is None:
+        row.revoked_at = datetime.now(timezone.utc)
+        db.commit()
+
+# route:
+    auth_service.logout(db, raw)
+    clear_refresh_cookie(response)
+</script>
+<script type="text/plain" id="c-google-login" data-f="app/routers/google.py">
+@router.get("/login")
+async def google_login(request: Request):
+    if not google_enabled():
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Google sign-in is not configured")
+    # Authlib creates state, nonce and the PKCE verifier, saves them in request.session,
+    # and returns a 302 redirect to Google's sign-in page.
+    return await oauth.google.authorize_redirect(
+        request, settings.google_redirect_uri, prompt="select_account"
+    )
+</script>
+<script type="text/plain" id="c-oauth-reg" data-f="app/core/oauth.py">
+oauth = OAuth()
+oauth.register(
+    name="google",
+    server_metadata_url=GOOGLE_DISCOVERY_URL,
+    client_id=settings.google_client_id,
+    client_secret=settings.google_client_secret,
+    client_kwargs={"scope": "openid email profile", "code_challenge_method": "S256"},
+)
+</script>
+<script type="text/plain" id="c-callback" data-f="app/routers/google.py">
+@router.get("/callback")
+async def google_callback(request: Request, db: Session = Depends(get_db)):
+    if not google_enabled():
+        return _back_to_login("google_unavailable")
+    try:
+        # Checks state, swaps code + PKCE verifier + secret, verifies the ID token's signature and claims.
+        token = await oauth.google.authorize_access_token(request)
+        claims = dict(token["userinfo"])
+    except Exception:  # cancelled at Google, bad state, bad token, network...: all mean "no login"
+        logger.exception("Google sign-in failed")
+        return _back_to_login("google_failed")
+
+    try:
+        refresh_token = await run_in_threadpool(oauth_service.sign_in_with_google, db, claims)
+    except oauth_service.GoogleSignInError as exc:
+        return _back_to_login(exc.code)
+
+    response = RedirectResponse("/app.html", status_code=status.HTTP_303_SEE_OTHER)
+    set_refresh_cookie(response, refresh_token)
+    return response
+</script>
+<script type="text/plain" id="c-find-link" data-f="app/services/oauth_service.py">
+def _find_link_or_create(db: Session, claims: dict) -> User:
+    subject = claims["sub"]
+    identity = identity_repo.get(db, PROVIDER, subject)
+    if identity is not None:                          # 1. seen this Google account before
+        return user_repo.get_by_id(db, identity.user_id)
+
+    if claims.get("email_verified") is not True:      # never link or create on an unverified email
+        raise GoogleSignInError("unverified_email")
+    email = claims["email"].lower()
+
+    user = user_repo.get_by_email(db, email)          # 2. existing account → link it
+    if user is None:                                  # 3. brand-new person → create an employee
+        name = (claims.get("name") or email.split("@")[0])[:120]
+        user = user_repo.add_user(db, User(email=email, full_name=name, password_hash=None))
+        role = role_repo.get_by_name(db, DEFAULT_ROLE)
+        user_repo.add_user_role(db, user.id, role.id)
+    identity_repo.add(db, user.id, PROVIDER, subject, email)
+    return user
+</script>
+<script type="text/plain" id="c-sign-in" data-f="app/services/oauth_service.py">
+def sign_in_with_google(db: Session, claims: dict) -> str:
+    """Turn verified Google claims into OUR session. Returns a new refresh token."""
+    user = _find_link_or_create(db, claims)
+    if not user.is_active:
+        raise GoogleSignInError("deactivated")
+    user.last_login_at = datetime.now(timezone.utc)
+    refresh_token = issue_refresh_token(db, user.id)
+    db.commit()
+    return refresh_token
+</script>
+<script type="text/plain" id="c-session" data-f="app/db/session.py">
+engine = create_engine(settings.database_url, pool_pre_ping=True)
+
+SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+
+
+def get_db():
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+</script>
+<script type="text/plain" id="c-health" data-f="app/routers/health.py">
+@router.get("/health")
+def health(db: Session = Depends(get_db)):
+    try:
+        db.execute(text("SELECT 1"))
+    except SQLAlchemyError:
+        logger.exception("Health check: database unreachable")
+        return JSONResponse(status_code=503, content={"status": "error", "database": "unreachable"})
+    return {"status": "ok", "database": "ok"}
+</script>
+<script type="text/plain" id="c-roles" data-f="app/routers/roles.py">
+router = APIRouter(prefix="/api", tags=["roles"])
+manage_roles = require_any_permission("roles:manage")
+
+
+@router.get("/roles", response_model=list[RoleOut], dependencies=[Depends(manage_roles)])
+def list_roles(db: Session = Depends(get_db)):
+    return role_service.list_roles(db)
+</script>
+<script type="text/plain" id="c-set-roles" data-f="app/services/role_service.py">
+def set_user_roles(db: Session, principal: Principal, user_id: int, data: UserRolesUpdate) -> UserRolesOut:
+    target = user_repo.get_by_id(db, user_id)
+    if target is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
+    if target.id == principal.user.id:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "You cannot change your own roles")
+
+    names = sorted(set(data.roles))  # remove duplicates like ["employee", "employee"]
+    roles = resolve_roles(db, names)
+
+    user_repo.set_user_roles(db, target.id, [role.id for role in roles])
+    db.commit()
+    return UserRolesOut(user_id=target.id, roles=names)
+</script>
+<script type="text/plain" id="c-me" data-f="app/routers/me.py">
+@router.get("/me", response_model=MeOut)
+def read_me(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return user_service.build_me(db, user)
+
+
+@router.patch("/me", response_model=MeOut)
+def update_me(
+    data: MeUpdate,
+    principal: Principal = Depends(require_any_permission("profile:update")),
+    db: Session = Depends(get_db),
+):
+    return user_service.update_me(db, principal.user, data)
+</script>
+<script type="text/plain" id="c-principal-cls" data-f="app/core/principal.py">
+@dataclass(frozen=True)
+class Principal:
+    """The caller: who they are (user) and what they may do (permission codes)."""
+
+    user: User
+    permissions: frozenset[str]
+
+    def has_any(self, *codes: str) -> bool:
+        return not self.permissions.isdisjoint(codes)
+</script>
+<script type="text/plain" id="c-config" data-f="app/core/config.py">
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    database_url: str
+    jwt_secret_key: str = Field(min_length=32)
+    jwt_algorithm: str = "HS256"
+    access_token_expire_minutes: int = 15
+    refresh_token_expire_days: int = 7
+    refresh_cookie_secure: bool = True
+    allowed_origins: list[str] = ["http://127.0.0.1:8000", "http://localhost:8000"]
+
+    session_secret_key: str = Field(min_length=32)
+    google_client_id: str | None = None
+    google_client_secret: str | None = None
+    google_redirect_uri: str = "http://127.0.0.1:8000/api/auth/oauth/google/callback"
+</script>
+<script type="text/plain" id="c-models" data-f="app/models/user.py">
+class User(Base):
+    __tablename__ = "users"
+    __table_args__ = (CheckConstraint("email = lower(email)", name="email_lowercase"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    email: Mapped[str] = mapped_column(String(255), unique=True)
+    password_hash: Mapped[str | None] = mapped_column(String(255))
+    full_name: Mapped[str] = mapped_column(String(120))
+    ...
+    department_id: Mapped[int | None] = mapped_column(
+        ForeignKey("departments.id", ondelete="SET NULL"), index=True
+    )
+    is_active: Mapped[bool] = mapped_column(server_default=true())
+</script>
+
+<script>
+{
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const snip = (id) => { const el = id && document.getElementById(id); return el ? { t: el.textContent.replace(/^\n/, "").replace(/\s+$/, ""), f: el.dataset.f } : null; };
+const reduce = matchMedia("(prefers-reduced-motion: reduce)");
+
+/* ---------- Architecture: stations ---------- */
+const LANES = [[10, 200, "Browser"], [215, 205, "Entry + routers"], [425, 220, "Dependencies"], [650, 205, "Services"], [860, 205, "Repositories + ORM"], [1070, 165, "Data + Google"]];
+const NODES = [
+  { id: "pages", x: 20, y: 44, w: 175, h: 78, l: ["Pages", "index.html · auth.js", "app.html · app.js"], file: "frontend/index.html, app.html, js/auth.js, js/app.js, css/style.css", about: "The two pages. index.html is the login page (form plus a Sign in with Google link); app.html shows the profile, the People table and the Edit dialog.", fns: [["auth.js", "shows Google error codes from a fixed list; checks for an existing session; submits the login form"], ["app.js · main()", "refresh, then /api/me, then the People table if allowed"], ["app.js · el()", "the only way data reaches the screen: textContent, never innerHTML"], ["app.js · editableFields / openEditor / collectChanges", "role-aware Edit dialog that sends only changed fields"]], db: "No. It only talks HTTP.", pos: "Where most flows start and end.", c: "c-main-load" },
+  { id: "apijs", x: 20, y: 150, w: 175, h: 62, l: ["js/api.js", "Bearer · refresh · lock"], file: "frontend/js/api.js", about: "The only browser code that sends authenticated requests. Keeps the access token in a variable (never localStorage), adds the Bearer header, and on a 401 refreshes once and retries once.", fns: [["refreshAccessToken()", "one shared Promise per tab plus navigator.locks across tabs"], ["api(path, options)", "fetch with Authorization: Bearer, silent refresh and one retry"], ["logout()", "forget the token, POST /api/auth/logout"], ["setAccessToken()", "exported for experiments in the DevTools console"]], db: "No.", pos: "Between the page scripts and the network.", c: "c-api" },
+  { id: "cookies", x: 20, y: 240, w: 175, h: 78, l: ["Cookie jar", "refresh_token (Strict)", "oauth_session (Lax)"], file: "The browser's cookie store", about: "The browser keeps two cookies and sends them automatically to matching paths. JavaScript can't read either one (HttpOnly).", fns: [["refresh_token", "HttpOnly, SameSite=Strict, Path=/api/auth, 7 days, Secure per REFRESH_COOKIE_SECURE"], ["oauth_session", "signed by SessionMiddleware; HttpOnly, SameSite=Lax, Path=/api/auth/oauth, 10 minutes"]], db: "Only the SHA-256 hash of the refresh token is stored on the server, never the raw value.", pos: "Sent with /api/auth/refresh, /logout and the Google callback.", c: "c-cookie" },
+  { id: "swagger", x: 20, y: 346, w: 175, h: 62, l: ["Swagger UI or curl", "/docs · terminal"], file: "http://127.0.0.1:8000/docs (generated by FastAPI)", about: "Used for everything the frontend has no screen for: registering, creating users, assigning roles, PATCH /api/me, GET /api/users/{id}. curl is also how an attacker would replay a stolen token.", fns: [["Authorize button", "logs in through /api/auth/login and sends the Bearer token"]], db: "No.", pos: "Starts the register, create-user and stolen-token flows." },
+  { id: "main", x: 225, y: 44, w: 180, h: 52, l: ["app/main.py", "app setup · middleware"], file: "app/main.py", about: "Creates the FastAPI app, adds SessionMiddleware (the oauth_session cookie), a 422 handler that removes submitted values from validation errors, includes the 6 routers, and mounts frontend/ at / last so API routes win.", fns: [["app = FastAPI(title=\"Auth POC\")", "the application object Uvicorn runs"], ["validation_error_handler", "422 without input or ctx, so passwords are never echoed"], ["include_router × 6", "health, auth, me, users, roles, google"], ["app.mount(\"/\", StaticFiles(...))", "serves the frontend from the same origin: no CORS"]], db: "No.", pos: "Every request enters here.", c: "c-validation" },
+  { id: "r_auth", x: 225, y: 108, w: 180, h: 44, l: ["routers/auth.py", "/api/auth/*"], file: "app/routers/auth.py", about: "Login, registration and the two cookie endpoints. Routes only pass values to auth_service and set or clear the cookie.", fns: [["POST /register → register", "201 UserOut"], ["POST /login → login", "200 TokenOut + cookie"], ["POST /refresh → refresh", "check_origin; rotates the cookie"], ["POST /logout → logout", "check_origin; 204, cookie cleared"]], db: "Through auth_service.", pos: "HTTP layer.", c: "c-refresh-route" },
+  { id: "r_google", x: 225, y: 160, w: 180, h: 44, l: ["routers/google.py", "/api/auth/oauth/google/*"], file: "app/routers/google.py", about: "The two Google sign-in endpoints. Both are async because Authlib's Starlette client is async.", fns: [["GET /login → google_login", "302 to Google with state, nonce, PKCE"], ["GET /callback → google_callback", "validates, signs in, 303 to /app.html or /?error=code"], ["_back_to_login(error)", "303 /?error=…"]], db: "Through oauth_service, run in a worker thread.", pos: "HTTP layer.", c: "c-callback" },
+  { id: "r_me", x: 225, y: 212, w: 180, h: 44, l: ["routers/me.py", "/api/me"], file: "app/routers/me.py", about: "Your own profile.", fns: [["GET /me → read_me", "needs only a valid login"], ["PATCH /me → update_me", "needs profile:update; only full_name and phone"]], db: "Through user_service.", pos: "HTTP layer.", c: "c-me" },
+  { id: "r_users", x: 225, y: 264, w: 180, h: 44, l: ["routers/users.py", "/api/users …"], file: "app/routers/users.py", about: "Listing, viewing, editing and creating other users. Each route declares the permission it needs.", fns: [["GET \"\" → list_users", "users:read:all or users:read:dept"], ["GET /{user_id} → get_user", "same; 404 outside your scope"], ["PATCH /{user_id} → update_user", "users:update:all or users:update:dept"], ["POST \"\" → create_user", "users:create"]], db: "Through user_service.", pos: "HTTP layer.", c: "c-users-route" },
+  { id: "r_roles", x: 225, y: 316, w: 180, h: 44, l: ["routers/roles.py", "/api/roles · …/roles"], file: "app/routers/roles.py", about: "Role listing and assignment, both behind roles:manage.", fns: [["GET /roles → list_roles", "dependencies=[Depends(manage_roles)]"], ["PUT /users/{user_id}/roles → set_user_roles", "replaces a user's roles"]], db: "Through role_service.", pos: "HTTP layer.", c: "c-roles" },
+  { id: "r_health", x: 225, y: 368, w: 180, h: 44, l: ["routers/health.py", "/api/health"], file: "app/routers/health.py", about: "Proves the server runs and PostgreSQL answers.", fns: [["GET /health → health", "SELECT 1 → 200, or 503 if the database is unreachable"]], db: "Yes: SELECT 1.", pos: "HTTP layer.", c: "c-health" },
+  { id: "d_db", x: 437, y: 108, w: 195, h: 44, l: ["get_db", "app/db/session.py"], file: "app/db/session.py", about: "One SQLAlchemy Session per request. FastAPI calls get_db once per request and shares it with every dependency, so the whole request is one transaction.", fns: [["engine", "connection pool, pool_pre_ping=True"], ["SessionLocal", "autoflush=False, expire_on_commit=False"], ["get_db()", "yield a session, always close it (uncommitted work is discarded)"]], db: "Yes: owns the connections.", pos: "First dependency of almost every route.", c: "c-session" },
+  { id: "d_auth", x: 437, y: 172, w: 195, h: 104, l: ["dependencies/auth.py", "oauth2_scheme", "get_current_user (401)", "get_principal", "require_any_permission (403)"], file: "app/dependencies/auth.py", about: "Authentication and the endpoint permission check. Runs before the route body; if anything fails the route never runs.", fns: [["oauth2_scheme", "reads Authorization: Bearer; missing → 401 Not authenticated"], ["get_current_user", "verifies the JWT, loads the user, must be active → 401"], ["get_principal", "loads permission codes into a Principal"], ["require_any_permission(*codes)", "builds a checker → 403 if no code matches"]], db: "Yes: SELECT the user by id, and the permission join.", pos: "Between routers and services.", c: "c-current-user" },
+  { id: "d_origin", x: 437, y: 296, w: 195, h: 50, l: ["dependencies/origin.py", "check_origin (403)"], file: "app/dependencies/origin.py", about: "Second lock against CSRF on the two cookie endpoints. A present Origin header must be in ALLOWED_ORIGINS; a missing one (curl) is allowed.", fns: [["check_origin(origin)", "403 Origin not allowed"]], db: "No.", pos: "Before /refresh and /logout.", c: "c-origin" },
+  { id: "s_auth", x: 662, y: 108, w: 180, h: 56, l: ["auth_service", "register · login · refresh"], file: "app/services/auth_service.py", about: "Registration, password login and the refresh-token session lifecycle: rotation, reuse detection and logout.", fns: [["register_user", "employee role, Argon2id hash, 409 on duplicates"], ["login", "dummy-hash timing, 401/403, issues tokens"], ["issue_refresh_token", "new raw token + hashed row"], ["refresh", "lock, rotate, reuse detection"], ["logout", "revoke the row (kept, not deleted)"]], db: "Yes: users, roles, user_roles, refresh_tokens. Commits here.", pos: "Business and security rules.", c: "c-reuse" },
+  { id: "s_oauth", x: 662, y: 176, w: 180, h: 56, l: ["oauth_service", "find · link · create user"], file: "app/services/oauth_service.py", about: "Maps verified Google claims to one of our users and starts our own session.", fns: [["sign_in_with_google", "active check, last_login_at, refresh token, commit"], ["_find_link_or_create", "match on sub; link on verified email; else create an employee"], ["GoogleSignInError(code)", "becomes /?error=code"]], db: "Yes: user_identities, users, roles, user_roles, refresh_tokens.", pos: "Called from the Google callback.", c: "c-find-link" },
+  { id: "s_user", x: 662, y: 244, w: 180, h: 56, l: ["user_service", "scope · fields · create"], file: "app/services/user_service.py", about: "Who may see and edit which users, and which fields. Also builds /api/me and creates users.", fns: [["build_me", "profile + roles + permissions"], ["list_visible_users / can_see / get_visible_user", "department scope; 404 outside it"], ["update_me", "only full_name and phone"], ["editable_fields / update_user", "per-role field allowlists, self guard"], ["create_user", "escalation guard before any write"]], db: "Yes: users, departments, user_roles. Commits here.", pos: "Business and security rules.", c: "c-fields" },
+  { id: "s_role", x: 662, y: 312, w: 180, h: 56, l: ["role_service", "list · assign · resolve"], file: "app/services/role_service.py", about: "Role listing and assignment.", fns: [["resolve_roles", "names → Role rows, 400 if unknown"], ["list_roles", "groups one outer-join query into RoleOut"], ["set_user_roles", "404, no self change, replace roles, commit"]], db: "Yes: roles, role_permissions, permissions, user_roles.", pos: "Business rules.", c: "c-set-roles" },
+  { id: "rp_user", x: 872, y: 108, w: 175, h: 40, l: ["user_repo"], file: "app/repositories/user_repo.py", about: "All queries on users and user_roles. Never commits.", fns: [["get_by_email / get_by_id", "SELECT one user"], ["add_user", "db.add + db.flush, so the new id exists"], ["add_user_role / set_user_roles", "insert links; set_user_roles deletes first"], ["get_role_names / get_permission_codes", "join queries"], ["list_users / list_users_in_department", "the two list queries"]], db: "Yes.", pos: "Data access.", c: "c-perm-query" },
+  { id: "rp_role", x: 872, y: 156, w: 175, h: 40, l: ["role_repo"], file: "app/repositories/role_repo.py", about: "Queries on roles.", fns: [["get_by_name / get_by_names", "WHERE name = … / IN (…)"], ["list_role_permissions", "LEFT OUTER JOIN roles, role_permissions, permissions"]], db: "Yes.", pos: "Data access." },
+  { id: "rp_token", x: 872, y: 204, w: 175, h: 40, l: ["token_repo"], file: "app/repositories/token_repo.py", about: "Queries on refresh_tokens.", fns: [["add", "new session row"], ["get_by_hash_for_update", "SELECT … FOR UPDATE (row lock)"], ["revoke_all_for_user", "one UPDATE for every active session"]], db: "Yes.", pos: "Data access.", c: "c-for-update" },
+  { id: "rp_identity", x: 872, y: 252, w: 175, h: 40, l: ["identity_repo"], file: "app/repositories/identity_repo.py", about: "Queries on user_identities (linked Google accounts).", fns: [["get(provider, subject)", "find by Google sub"], ["add", "link a Google account to a user"]], db: "Yes.", pos: "Data access." },
+  { id: "rp_dept", x: 872, y: 300, w: 175, h: 40, l: ["department_repo"], file: "app/repositories/department_repo.py", about: "Checks a department exists before a user is moved into it.", fns: [["get_by_id", "db.get(Department, id)"]], db: "Yes.", pos: "Data access." },
+  { id: "orm", x: 872, y: 364, w: 175, h: 52, l: ["SQLAlchemy ORM", "Session · 8 models"], file: "app/models/*.py, app/db/base.py", about: "Turns Python objects and statements into SQL with bound parameters. The Session tracks changes and sends them at flush or commit. No relationship() is defined: joins are written out in the repositories.", fns: [["db.add / db.flush / db.commit / db.rollback", "the unit of work"], ["Base (db/base.py)", "naming convention for constraints"], ["8 models", "Department, User, Role, Permission, UserRole, RolePermission, RefreshToken, UserIdentity"]], db: "Yes: this is the layer that talks to PostgreSQL.", pos: "Below the repositories.", c: "c-models" },
+  { id: "db", x: 1082, y: 108, w: 140, h: 232, l: ["PostgreSQL", "db_auth", "users", "departments", "roles", "permissions", "user_roles", "role_permissions", "refresh_tokens", "user_identities"], file: "Database db_auth (built by Alembic)", about: "Stores everything durable. UNIQUE, foreign-key and CHECK constraints are the last safety net under the Python checks. See the Database tab.", fns: [["8 tables + alembic_version", "seeded with 3 departments, 3 roles, 7 permissions"]], db: "This is the database.", pos: "End of every data path." },
+  { id: "google", x: 1082, y: 372, w: 140, h: 56, l: ["Google", "accounts.google.com"], file: "External identity provider", about: "Authenticates the person and returns a signed ID token. Reached by the browser (redirects) and by our server through Authlib (token exchange, signing keys).", fns: [["discovery document", "authorize URL, token URL, JWKS keys"], ["ID token", "sub, email, email_verified, name, nonce"]], db: "No.", pos: "Only during Sign in with Google." },
+  { id: "c_config", x: 225, y: 478, w: 150, h: 52, l: ["core/config.py", "settings from .env"], file: "app/core/config.py", about: "One typed settings object read from environment variables and .env at startup. Refuses to start without DATABASE_URL or with secrets shorter than 32 characters.", fns: [["Settings", "database_url, jwt_secret_key, token lifetimes, cookie Secure flag, allowed_origins, session secret, Google settings"]], db: "No.", pos: "Imported by almost every module.", c: "c-config" },
+  { id: "c_security", x: 390, y: 478, w: 160, h: 52, l: ["core/security.py", "hashing · JWT · tokens"], file: "app/core/security.py", about: "All cryptography in one file.", fns: [["hash_password / verify_password / needs_rehash", "Argon2id"], ["create_access_token / decode_access_token", "JWT HS256, 15 minutes"], ["new_refresh_token / hash_refresh_token", "secrets.token_urlsafe(32) + SHA-256"]], db: "No.", pos: "Used by services and dependencies.", c: "c-newtoken" },
+  { id: "c_cookies", x: 565, y: 478, w: 150, h: 52, l: ["core/cookies.py", "refresh cookie rules"], file: "app/core/cookies.py", about: "The refresh cookie's rules in one place, shared by password and Google sign-in.", fns: [["set_refresh_cookie", "HttpOnly, Strict, Path=/api/auth, 7 days"], ["clear_refresh_cookie", "same name and path, expired"]], db: "No.", pos: "Used by routers/auth.py and routers/google.py.", c: "c-cookie" },
+  { id: "c_principal", x: 730, y: 478, w: 150, h: 52, l: ["core/principal.py", "Principal.has_any"], file: "app/core/principal.py", about: "The caller and their permission codes, frozen so nothing can add a permission mid-request.", fns: [["Principal(user, permissions)", "frozen dataclass"], ["has_any(*codes)", "true if at least one code matches"]], db: "No.", pos: "Created by get_principal, read by services.", c: "c-principal-cls" },
+  { id: "c_oauth", x: 895, y: 478, w: 155, h: 52, l: ["core/oauth.py", "Authlib · Google"], file: "app/core/oauth.py", about: "Registers Google with Authlib using the discovery document; PKCE S256 is switched on here.", fns: [["oauth.register(\"google\", …)", "scope openid email profile"], ["google_enabled()", "false when the ID or secret is missing"]], db: "No.", pos: "Used by routers/google.py.", c: "c-oauth-reg" }
+];
+const N = Object.fromEntries(NODES.map((n) => [n.id, n]));
+const EDGES = [["pages", "apijs"], ["pages", "r_auth"], ["pages", "r_google"], ["apijs", "r_auth"], ["apijs", "r_me"], ["apijs", "r_users"], ["cookies", "r_auth"], ["cookies", "r_google"], ["swagger", "main"], ["main", "r_auth"], ["main", "r_google"], ["main", "r_me"], ["main", "r_users"], ["main", "r_roles"], ["main", "r_health"], ["main", "c_config"], ["r_auth", "d_db"], ["r_auth", "d_origin"], ["r_auth", "s_auth"], ["r_auth", "c_cookies"], ["r_google", "d_db"], ["r_google", "c_oauth"], ["r_google", "c_cookies"], ["r_google", "s_oauth"], ["r_me", "d_auth"], ["r_me", "s_user"], ["r_users", "d_auth"], ["r_users", "s_user"], ["r_roles", "d_auth"], ["r_roles", "s_role"], ["r_health", "d_db"], ["d_auth", "c_security"], ["d_auth", "c_principal"], ["d_auth", "rp_user"], ["d_auth", "d_db"], ["d_db", "orm"], ["s_auth", "rp_user"], ["s_auth", "rp_role"], ["s_auth", "rp_token"], ["s_auth", "c_security"], ["s_user", "rp_user"], ["s_user", "rp_dept"], ["s_user", "s_role"], ["s_user", "s_auth"], ["s_user", "c_security"], ["s_role", "rp_role"], ["s_role", "rp_user"], ["s_oauth", "rp_identity"], ["s_oauth", "rp_role"], ["s_oauth", "rp_user"], ["s_oauth", "s_auth"], ["rp_user", "orm"], ["rp_role", "orm"], ["rp_token", "orm"], ["rp_identity", "orm"], ["rp_dept", "orm"], ["orm", "db"], ["c_oauth", "google"]];
+
+/* ---------- Flows: every step is a hop between two stations ---------- */
+const LOGIN = [
+  { b: "pages", t: "User clicks Sign in", d: "auth.js stops the browser's own submit and sends the email and password as form data in the request body (never in the URL).", c: "c-auth-submit" },
+  { a: "pages", b: "main", t: "POST /api/auth/login", d: "Form data (application/x-www-form-urlencoded), the format the OAuth2 password form requires. No Bearer header is needed to log in." },
+  { a: "main", b: "r_auth", t: "Route login() runs", d: "OAuth2PasswordRequestForm reads username (the email) and password; get_db opens one Session for this request.", c: "c-login-route" },
+  { a: "r_auth", b: "s_auth", t: "auth_service.login(db, email, password)", d: "The route only passes values in and the cookie out. The rules live in the service." },
+  { a: "s_auth", b: "rp_user", t: "Look up the email", d: "The email is trimmed and lower-cased first.", q: "SELECT … FROM users WHERE users.email = :email" },
+  { a: "rp_user", b: "db", t: "PostgreSQL answers", d: "One row, or none." }
+];
+const LOGIN_OK = [
+  { a: "db", b: "s_auth", t: "User found", d: "The User object comes back to the service." },
+  { a: "s_auth", b: "c_security", t: "verify_password → True", d: "Argon2id recomputes the hash with the salt and settings stored inside password_hash, then compares.", c: "c-verify" }
+];
+const ROT = [
+  { b: "pages", t: "app.html loads: main()", d: "Memory is empty after every page load, so the first job is to swap the refresh cookie for an access token.", c: "c-main-load" },
+  { a: "pages", b: "apijs", t: "refreshAccessToken()", d: "One shared Promise per tab; navigator.locks makes tabs take turns.", c: "c-refresh-js" },
+  { a: "apijs", b: "main", t: "POST /api/auth/refresh", d: "The browser attaches the refresh_token cookie (its Path is /api/auth) and an Origin header. JavaScript never touches the cookie." },
+  { a: "main", b: "d_origin", t: "check_origin", d: "A present Origin must be in ALLOWED_ORIGINS, otherwise 403. A second lock against CSRF.", c: "c-origin" },
+  { a: "d_origin", b: "r_auth", t: "Route refresh() reads the cookie", d: "Cookie(alias=\"refresh_token\") gives the raw value, or None.", c: "c-refresh-route" },
+  { a: "r_auth", b: "s_auth", t: "auth_service.refresh(db, raw)", d: "Rotation, reuse detection and the active-account check all happen here.", c: "c-refresh-start" }
+];
+const ROT_FIND = [
+  { a: "s_auth", b: "c_security", t: "hash_refresh_token(raw)", d: "The server looks tokens up by their SHA-256 hash; it never stored the raw value.", c: "c-newtoken" },
+  { a: "c_security", b: "rp_token", t: "Find the row and lock it", d: "The lock holds until COMMIT or rollback, so a parallel request with the same token has to wait.", c: "c-for-update", q: "SELECT … FROM refresh_tokens WHERE refresh_tokens.token_hash = :h FOR UPDATE" },
+  { a: "rp_token", b: "db", t: "Row found: active, not expired", d: "revoked_at is empty and expires_at is in the future." }
+];
+const USERS = [
+  { b: "pages", t: "app.js: loadUsers(me)", d: "Only called when /api/me listed users:read:all or users:read:dept.", c: "c-loadusers" },
+  { a: "pages", b: "apijs", t: "api(\"/api/users\")", d: "Adds Authorization: Bearer with the access token from memory.", c: "c-api" },
+  { a: "apijs", b: "main", t: "GET /api/users" },
+  { a: "main", b: "r_users", t: "Route list_users()", d: "It declares the permission check it needs as a dependency.", c: "c-users-route" },
+  { a: "r_users", b: "d_auth", t: "oauth2_scheme reads the Bearer token", d: "No header → 401 Not authenticated, before any of our code runs." },
+  { a: "d_auth", b: "c_security", t: "decode_access_token", d: "Checks the HS256 signature, exp, the required claims and type = access.", c: "c-decode" }
+];
+const USERS_OK = [
+  { a: "c_security", b: "d_auth", t: "Token valid: load the user", d: "get_current_user re-reads the user on every request, so deactivation applies at once.", c: "c-current-user", q: "SELECT … FROM users WHERE users.id = :sub" },
+  { a: "d_auth", b: "rp_user", t: "get_principal: permission codes", d: "Permissions are never stored in the token; they are read fresh every time.", c: "c-perm-query", q: "SELECT DISTINCT permissions.code FROM permissions\nJOIN role_permissions ON role_permissions.permission_id = permissions.id\nJOIN user_roles ON user_roles.role_id = role_permissions.role_id\nWHERE user_roles.user_id = :id ORDER BY permissions.code" }
+];
+const listEnd = (who, codes, branch, sql, label) => [
+  { a: "rp_user", b: "d_auth", t: `checker: ${codes}`, d: `This ${who} passes require_any_permission("users:read:all", "users:read:dept").`, c: "c-principal" },
+  { a: "d_auth", b: "r_users", t: "Principal handed to the route" },
+  { a: "r_users", b: "s_user", t: "list_visible_users(db, principal)", d: branch, c: "c-list-visible" },
+  { a: "s_user", b: "rp_user", t: who === "admin" ? "list_users" : "list_users_in_department", q: sql },
+  { a: "rp_user", b: "db", t: "Rows returned" },
+  { a: "db", b: "r_users", t: "response_model filters every row", d: "list[UserOut]: password_hash never leaves the server." },
+  { a: "r_users", b: "apijs", s: "200", t: `200: ${label}` },
+  { a: "apijs", b: "pages", t: "Table drawn with textContent", d: who === "admin" ? "Scope label “Everyone”. Edit on every row except your own; the dialog shows all five fields." : "Scope label “Your department”. Edit on teammates' rows; the dialog shows only Phone and Job title." }
+];
+const EDIT = [
+  { b: "pages", t: "Edit → Save in the dialog", d: "collectChanges sends only the fields this role may edit and that actually changed.", c: "c-collect" },
+  { a: "pages", b: "apijs", t: "api(PATCH, JSON body)", c: "c-submit" },
+  { a: "apijs", b: "main", t: "PATCH /api/users/{id}", d: "UserUpdate (extra=\"forbid\") rejects unknown fields such as email or roles with 422 before the route runs." },
+  { a: "main", b: "r_users", t: "Route update_user()" },
+  { a: "r_users", b: "d_auth", t: "Logged in + permission", d: "get_current_user → get_principal → checker(users:update:all or users:update:dept)." },
+  { a: "d_auth", b: "r_users", t: "Principal: manager in Engineering" },
+  { a: "r_users", b: "s_user", t: "user_service.update_user(…)" },
+  { a: "s_user", b: "rp_user", t: "get_visible_user: load the target", d: "Scope comes first: can_see uses the caller's department from the database, never from the request.", c: "c-visible", q: "SELECT … FROM users WHERE users.id = :id" }
+];
+const CREATE = [
+  { b: "swagger", t: "POST /api/users in Swagger", d: "There is no frontend form for this. Body: email, full_name, password, optional department_id and roles (default [\"employee\"])." },
+  { a: "swagger", b: "main", t: "UserCreate validation", d: "Inherits RegisterRequest: extra=\"forbid\", a valid email, a 12–128 character password without the email's name part." },
+  { a: "main", b: "r_users", t: "Route create_user()" },
+  { a: "r_users", b: "d_auth", t: "require_any_permission(\"users:create\")" },
+  { a: "d_auth", b: "r_users", t: "Principal returned" },
+  { a: "r_users", b: "s_user", t: "user_service.create_user(…)" }
+];
+const REG = [
+  { b: "swagger", t: "POST /api/auth/register", d: "A public endpoint. There is no registration page in the frontend, so it's called from Swagger or curl." }
+];
+const REG_OK = [
+  { a: "swagger", b: "main", t: "RegisterRequest: valid", d: "Email lower-cased, name trimmed, password rules passed.", c: "c-register-schema" },
+  { a: "main", b: "r_auth", t: "Route register()" },
+  { a: "r_auth", b: "s_auth", t: "register_user(db, data)", c: "c-register" },
+  { a: "s_auth", b: "rp_user", t: "Is the email taken?", q: "SELECT … FROM users WHERE users.email = :email" }
+];
+const GOO = [
+  { b: "pages", t: "Click Sign in with Google", d: "A normal link, not fetch: Google's page has to load as the whole window." },
+  { a: "pages", b: "r_google", t: "GET /api/auth/oauth/google/login", c: "c-google-login" },
+  { a: "r_google", b: "c_oauth", t: "authorize_redirect", d: "Authlib creates state, nonce and a PKCE verifier, and keeps them in request.session.", c: "c-oauth-reg" },
+  { a: "c_oauth", b: "cookies", t: "Set-Cookie: oauth_session", d: "Signed with SESSION_SECRET_KEY, HttpOnly, SameSite=Lax, Path=/api/auth/oauth, 10 minutes." },
+  { a: "cookies", b: "google", s: "302", t: "302 to accounts.google.com", d: "The URL carries client_id, the fixed redirect_uri, scope=openid email profile, state, nonce, code_challenge (S256) and prompt=select_account." }
+];
+const GOO_BACK = [
+  { a: "google", b: "r_google", t: "Back to /callback?code=…&state=…", d: "The oauth_session cookie goes along: Lax allows this top-level navigation from another site." },
+  { a: "r_google", b: "c_oauth", t: "authorize_access_token: check state", d: "The state in the URL must match the one saved in the cookie.", c: "c-callback" },
+  { a: "c_oauth", b: "google", t: "Swap the code (server to server)", d: "Sends code + PKCE verifier + client secret to Google's token endpoint." },
+  { a: "google", b: "c_oauth", t: "ID token validated", d: "Google's signature (JWKS), issuer, audience = our client ID, expiry, and the nonce." },
+  { a: "c_oauth", b: "r_google", t: "Claims: sub, email, email_verified, name" },
+  { a: "r_google", b: "s_oauth", t: "run_in_threadpool(sign_in_with_google)", d: "The database code is blocking, so it runs in a worker thread and the async server stays responsive." },
+  { a: "s_oauth", b: "rp_identity", t: "Seen this Google account before?", c: "c-find-link", q: "SELECT … FROM user_identities WHERE provider = 'google' AND provider_subject = :sub" }
+];
+const GOO_END = [
+  { a: "s_oauth", b: "s_auth", t: "Active? last_login_at, issue_refresh_token", d: "The same session as a password login from here on.", c: "c-sign-in" },
+  { a: "s_auth", b: "orm", t: "One COMMIT", q: "UPDATE users SET last_login_at = …\nINSERT INTO refresh_tokens …\nCOMMIT" },
+  { a: "orm", b: "db", t: "Saved" },
+  { a: "r_google", b: "c_cookies", t: "set_refresh_cookie", c: "c-cookie" },
+  { a: "c_cookies", b: "pages", s: "303", t: "303 to /app.html + refresh cookie", d: "Authlib cleared the state, so the oauth_session cookie is deleted. app.html now refreshes and loads /api/me as usual." }
+];
+
+const FLOWS = [
+  { id: "login", name: "Password login", v: [
+    { n: "Correct password", s: [...LOGIN, ...LOGIN_OK,
+      { a: "c_security", b: "s_auth", t: "Active, maybe rehash, record the login", d: "needs_rehash silently upgrades hashes made with older settings.", c: "c-login-ok" },
+      { a: "s_auth", b: "c_security", t: "Create the refresh token", d: "secrets.token_urlsafe(32): 256 random bits for the cookie. Only the SHA-256 hash is stored.", c: "c-newtoken" },
+      { a: "c_security", b: "rp_token", t: "token_repo.add (pending)", d: "A RefreshToken row with expires_at = now + 7 days is added to the session.", c: "c-issue" },
+      { a: "rp_token", b: "db", t: "One COMMIT saves both changes", q: "UPDATE users SET last_login_at = :now, updated_at = now() WHERE users.id = :id\nINSERT INTO refresh_tokens (user_id, token_hash, expires_at) VALUES (…)\nCOMMIT" },
+      { a: "db", b: "c_security", t: "create_access_token", d: "A JWT signed with HS256: sub, type=access, iat, exp (+15 min), jti. No roles inside.", c: "c-jwt" },
+      { a: "c_security", b: "c_cookies", t: "set_refresh_cookie", d: "HttpOnly, SameSite=Strict, Path=/api/auth, 7 days.", c: "c-cookie" },
+      { a: "c_cookies", b: "cookies", s: "200", t: "200 + Set-Cookie", d: "Body: access_token, token_type \"bearer\", expires_in 900. The browser stores the cookie; JavaScript can't read it." },
+      { a: "cookies", b: "pages", t: "auth.js opens /app.html", d: "The login's access token isn't kept. app.html starts with a refresh (see Page load and rotation), so each login causes one immediate rotation." }] },
+    { n: "Wrong password or unknown email", s: [...LOGIN,
+      { a: "db", b: "s_auth", t: "No usable user, or a wrong password", d: "Unknown email or password_hash NULL (Google-only user) → dummy check. Existing user → verify_password returns False." },
+      { a: "s_auth", b: "c_security", t: "Argon2 runs either way", d: "_DUMMY_HASH is made once at startup, so an unknown email takes as long as a wrong password. Timing can't reveal which emails exist.", c: "c-login-bad" },
+      { a: "c_security", b: "pages", s: "401", t: "401 Invalid email or password", d: "The identical body in both cases. Nothing was committed. auth.js shows the message and clears the password box." }] },
+    { n: "Deactivated account", s: [...LOGIN, ...LOGIN_OK,
+      { a: "c_security", b: "s_auth", t: "is_active is false", c: "c-inactive" },
+      { a: "s_auth", b: "pages", s: "403", t: "403 Account is deactivated", d: "Only revealed after a correct password. auth.js shows “This account is deactivated.”" }] }
+  ] },
+  { id: "rotation", name: "Page load and rotation", v: [
+    { n: "Valid cookie", s: [...ROT, ...ROT_FIND,
+      { a: "db", b: "rp_user", t: "Load the user: active", q: "SELECT … FROM users WHERE users.id = :id" },
+      { a: "rp_user", b: "s_auth", t: "Rotate: spend the old token, issue a new one", d: "Both changes are committed together.", c: "c-rotate", q: "UPDATE refresh_tokens SET revoked_at = :now WHERE refresh_tokens.id = :old\nINSERT INTO refresh_tokens (user_id, token_hash, expires_at) VALUES (…)\nCOMMIT" },
+      { a: "s_auth", b: "c_security", t: "New access token (15 minutes)", c: "c-jwt" },
+      { a: "c_security", b: "r_auth", t: "set_refresh_cookie(new value)", d: "Same name and path, so it replaces the old cookie. A fresh 7-day expiry: the session slides while you use it.", c: "c-cookie" },
+      { a: "r_auth", b: "apijs", s: "200", t: "200 TokenOut + new cookie", d: "api.js stores access_token in memory." },
+      { a: "apijs", b: "pages", t: "main() continues with api(\"/api/me\")", d: "Profile first, then the People table if the user has read permissions." }] },
+    { n: "No cookie", s: [...ROT,
+      { a: "s_auth", b: "apijs", s: "401", t: "401 No refresh token", d: "Expected after logout, in a private window, or after 7 days unused (the browser deleted the cookie)." },
+      { a: "apijs", b: "pages", t: "Returns false → toLogin()", d: "The login page is shown. A red 401 in the Network tab here is normal." }] },
+    { n: "User was deactivated", s: [...ROT, ...ROT_FIND,
+      { a: "db", b: "rp_user", t: "Load the user: is_active = false" },
+      { a: "rp_user", b: "s_auth", t: "Revoke this token and commit", c: "c-rotate", q: "UPDATE refresh_tokens SET revoked_at = :now WHERE refresh_tokens.id = :id\nCOMMIT" },
+      { a: "s_auth", b: "apijs", s: "401", t: "401 Credentials no longer valid" },
+      { a: "apijs", b: "pages", t: "toLogin()" }] }
+  ] },
+  { id: "users", name: "View users", v: [
+    { n: "Admin", s: [...USERS, ...USERS_OK, ...listEnd("admin", "users:read:all ✓", "users:read:all → everyone.", "SELECT … FROM users ORDER BY users.id", "everyone")] },
+    { n: "Manager", s: [...USERS, ...USERS_OK, ...listEnd("manager", "users:read:dept ✓", "users:read:dept and a department → only that department. No department → nobody (fail closed).", "SELECT … FROM users WHERE users.department_id = :dept ORDER BY users.id", "only Engineering")] },
+    { n: "Employee", s: [...USERS, ...USERS_OK,
+      { a: "rp_user", b: "d_auth", t: "codes = {profile:update}" },
+      { a: "d_auth", b: "apijs", s: "403", t: "403 You do not have permission to do this", c: "c-principal" },
+      { a: "apijs", b: "pages", t: "In the real UI this call never happens", d: "canListUsers is false, so the table stays hidden. Hiding is a convenience; this 403 is the security." }] },
+    { n: "Expired access token", s: [...USERS,
+      { a: "c_security", b: "d_auth", t: "ExpiredSignatureError" },
+      { a: "d_auth", b: "apijs", s: "401", t: "401 Token expired" },
+      { a: "apijs", b: "r_auth", t: "refreshAccessToken() → POST /refresh", d: "The same steps as Page load and rotation: the old refresh row is revoked and a new one issued." },
+      { a: "r_auth", b: "apijs", s: "200", t: "New access token in memory" },
+      { a: "apijs", b: "r_users", t: "Retry once with the new token", c: "c-api" },
+      { a: "r_users", b: "apijs", s: "200", t: "200: the user never noticed" }] }
+  ] },
+  { id: "edit", name: "Edit a user", v: [
+    { n: "Manager edits a job title", s: [...EDIT,
+      { a: "rp_user", b: "s_user", t: "Same department: visible" },
+      { a: "s_user", b: "s_user", t: "editable_fields → MANAGER_FIELDS", d: "{job_title} − {phone, job_title} is empty: nothing forbidden.", c: "c-fields" },
+      { a: "s_user", b: "orm", t: "setattr + COMMIT", d: "setattr is safe here only because every key passed both allowlists.", c: "c-update-tail", q: "UPDATE users SET job_title = :v, updated_at = now() WHERE users.id = :id\nCOMMIT" },
+      { a: "orm", b: "db", t: "Saved" },
+      { a: "s_user", b: "apijs", s: "200", t: "200 UserOut" },
+      { a: "apijs", b: "pages", t: "Dialog closes, table reloads", d: "loadUsers(me) fetches again: the server is the source of truth." }] },
+    { n: "Manager tries is_active", s: [...EDIT,
+      { a: "rp_user", b: "s_user", t: "Same department: visible" },
+      { a: "s_user", b: "s_user", t: "editable_fields → MANAGER_FIELDS", d: "{is_active} − {phone, job_title} = {is_active}.", c: "c-fields" },
+      { a: "s_user", b: "apijs", s: "403", t: "403 You may not change: is_active", d: "The UI never shows this box to managers; the server enforces it anyway (try it from the DevTools console)." }] },
+    { n: "Another department", s: [...EDIT,
+      { a: "rp_user", b: "s_user", t: "Target is in Sales: can_see is False" },
+      { a: "s_user", b: "apijs", s: "404", t: "404 User not found", d: "Exactly the same response as an id that doesn't exist, so other departments can't be probed. (The UI never lists them; this is what Swagger or the console would get.)" }] },
+    { n: "Editing yourself", s: [...EDIT,
+      { a: "rp_user", b: "s_user", t: "The target is the caller" },
+      { a: "s_user", b: "apijs", s: "403", t: "403 Use PATCH /api/me to edit your own profile", d: "Also stops an admin deactivating themselves. The UI hides Edit on your own row." }] }
+  ] },
+  { id: "create", name: "Create a user", v: [
+    { n: "Admin creates an employee", s: [...CREATE,
+      { a: "s_user", b: "s_user", t: "Only \"employee\": no extra permission needed", d: "The escalation check runs first, before any database write.", c: "c-create-guard" },
+      { a: "s_user", b: "rp_user", t: "Email not taken", q: "SELECT … FROM users WHERE users.email = :email" },
+      { a: "s_user", b: "s_role", t: "resolve_roles([\"employee\"])", c: "c-resolve" },
+      { a: "s_role", b: "rp_role", t: "get_by_names", q: "SELECT … FROM roles WHERE roles.name IN (:names)" },
+      { a: "s_user", b: "rp_dept", t: "Department exists?", q: "SELECT … FROM departments WHERE departments.id = :id" },
+      { a: "rp_dept", b: "c_security", t: "hash_password (Argon2id)" },
+      { a: "c_security", b: "rp_user", t: "add_user: INSERT + flush", d: "PostgreSQL assigns the new id now, inside the still-open transaction.", c: "c-add-user", q: "INSERT INTO users (…) VALUES (…) RETURNING users.id" },
+      { a: "rp_user", b: "db", t: "set_user_roles + COMMIT", c: "c-create-tail", q: "DELETE FROM user_roles WHERE user_roles.user_id = :id\nINSERT INTO user_roles (user_id, role_id) VALUES (:id, :role)\nCOMMIT" },
+      { a: "db", b: "swagger", s: "201", t: "201 UserOut" }] },
+    { n: "users:create-only role asks for admin", s: [...CREATE,
+      { a: "s_user", b: "s_user", t: "roles = [\"admin\"] without roles:manage", d: "Caught before any write.", c: "c-create-guard" },
+      { a: "s_user", b: "swagger", s: "403", t: "403 Assigning roles requires roles:manage", d: "With today's seed only admins have users:create, and they also have roles:manage. A temporary role proves this guard in test_users_create_cannot_be_used_to_make_an_admin." }] },
+    { n: "Unknown role", s: [...CREATE,
+      { a: "s_user", b: "s_user", t: "Admin has roles:manage", c: "c-create-guard" },
+      { a: "s_user", b: "rp_user", t: "Email not taken" },
+      { a: "s_user", b: "s_role", t: "resolve_roles([\"superuser\"])", c: "c-resolve" },
+      { a: "s_role", b: "rp_role", t: "get_by_names", q: "SELECT … FROM roles WHERE roles.name IN (:names)" },
+      { a: "rp_role", b: "s_role", t: "\"superuser\" isn't a role" },
+      { a: "s_role", b: "swagger", s: "400", t: "400 Unknown role(s): superuser", d: "Nothing was written." }] }
+  ] },
+  { id: "register", name: "Register", v: [
+    { n: "New email", s: [...REG, ...REG_OK,
+      { a: "rp_user", b: "s_auth", t: "Email is free" },
+      { a: "s_auth", b: "rp_role", t: "Look up the employee role id", d: "Looked up by name; ids can differ between databases.", q: "SELECT … FROM roles WHERE roles.name = 'employee'" },
+      { a: "rp_role", b: "c_security", t: "hash_password (Argon2id)" },
+      { a: "c_security", b: "rp_user", t: "add_user: INSERT + flush → user.id", d: "flush sends the INSERT inside the transaction; RETURNING hands back the new id.", c: "c-add-user", q: "INSERT INTO users (email, password_hash, full_name, …) VALUES (…) RETURNING users.id" },
+      { a: "rp_user", b: "db", t: "add_user_role(user.id, role.id) + COMMIT", d: "Both rows are saved together, or neither.", q: "INSERT INTO user_roles (user_id, role_id) VALUES (:uid, :rid)\nCOMMIT" },
+      { a: "db", b: "s_auth", t: "db.refresh(user)", d: "Re-reads values the database filled in (is_active, created_at).", q: "SELECT … FROM users WHERE users.id = :uid" },
+      { a: "s_auth", b: "swagger", s: "201", t: "201 UserOut", d: "response_model=UserOut: no password_hash." }] },
+    { n: "Email already registered", s: [...REG, ...REG_OK,
+      { a: "rp_user", b: "s_auth", t: "A user has this email" },
+      { a: "s_auth", b: "swagger", s: "409", t: "409 Email already registered", d: "A race between two sign-ups is caught too: the UNIQUE constraint raises IntegrityError → rollback → 409." }] },
+    { n: "Invalid input", s: [...REG,
+      { a: "swagger", b: "main", t: "RegisterRequest rejects the body", d: "e.g. an 11-character password, an extra \"role\" field, or a password containing the email's name.", c: "c-register-schema" },
+      { a: "main", b: "swagger", s: "422", t: "422 validation errors", d: "The custom handler removes input and ctx, so a rejected password is never echoed back.", c: "c-validation" }] }
+  ] },
+  { id: "logout", name: "Logout", v: [
+    { n: "Log out", s: [
+      { b: "pages", t: "Log out button", c: "c-logout-js" },
+      { a: "pages", b: "apijs", t: "logout(): accessToken = null", d: "Forgotten first, even if the request below fails." },
+      { a: "apijs", b: "main", t: "POST /api/auth/logout", d: "The cookie and an Origin header go along." },
+      { a: "main", b: "d_origin", t: "check_origin", c: "c-origin" },
+      { a: "d_origin", b: "r_auth", t: "Route logout()" },
+      { a: "r_auth", b: "s_auth", t: "auth_service.logout(db, raw)", c: "c-logout" },
+      { a: "s_auth", b: "rp_token", t: "Find the row by hash, with a lock", q: "SELECT … FROM refresh_tokens WHERE refresh_tokens.token_hash = :h FOR UPDATE" },
+      { a: "rp_token", b: "db", t: "Mark revoked (not deleted) + COMMIT", d: "Kept so a replay of this token is recognised as reuse.", q: "UPDATE refresh_tokens SET revoked_at = :now WHERE refresh_tokens.id = :id\nCOMMIT" },
+      { a: "r_auth", b: "c_cookies", t: "clear_refresh_cookie", d: "Same name and path with an expiry in the past, so the browser deletes it." },
+      { a: "c_cookies", b: "apijs", s: "204", t: "204 No Content", d: "Always 204, even with no cookie: logging out twice is harmless." },
+      { a: "apijs", b: "pages", t: "toLogin() → index.html", d: "Its session check gets 401 No refresh token, so the form stays. An access token copied earlier still works until it expires (15 minutes at most)." }] }
+  ] },
+  { id: "deactivate", name: "Deactivate a user", v: [
+    { n: "Admin deactivates someone", s: [
+      { b: "pages", t: "Admin unticks Active → Save", d: "Only admins see the Active box (ADMIN_FIELDS)." },
+      { a: "pages", b: "apijs", t: "api(PATCH, {\"is_active\": false})" },
+      { a: "apijs", b: "r_users", t: "PATCH /api/users/{id}" },
+      { a: "r_users", b: "d_auth", t: "users:update:all ✓" },
+      { a: "d_auth", b: "s_user", t: "update_user: visible, not self, field allowed", c: "c-fields" },
+      { a: "s_user", b: "orm", t: "UPDATE + COMMIT", q: "UPDATE users SET is_active = false, updated_at = now() WHERE users.id = :id\nCOMMIT" },
+      { a: "orm", b: "db", t: "Saved" },
+      { a: "s_user", b: "apijs", s: "200", t: "200: the row shows Deactivated" },
+      { b: "apijs", t: "Meanwhile, in the deactivated user's tab", d: "Their access token is still a valid JWT, but that's not enough." },
+      { a: "apijs", b: "d_auth", t: "Their next API call", d: "get_current_user reloads the user and sees is_active = false.", c: "c-current-user" },
+      { a: "d_auth", b: "apijs", s: "401", t: "401 Credentials no longer valid" },
+      { a: "apijs", b: "s_auth", t: "api.js tries a refresh", d: "auth_service.refresh sees an inactive user, revokes that refresh row and commits.", c: "c-rotate" },
+      { a: "s_auth", b: "pages", s: "401", t: "401 → toLogin()", d: "Password login now answers 403 Account is deactivated; Google answers /?error=deactivated. Reactivating is the same PATCH with true." }] }
+  ] },
+  { id: "google", name: "Sign in with Google", v: [
+    { n: "New Google user", s: [...GOO, ...GOO_BACK,
+      { a: "rp_identity", b: "s_oauth", t: "Not linked yet; email_verified is true" },
+      { a: "s_oauth", b: "rp_user", t: "No user with this email → create one", d: "An employee with password_hash = NULL, flushed for its id, plus the employee role link.", q: "SELECT … FROM users WHERE users.email = :email\nINSERT INTO users (…, password_hash) VALUES (…, NULL) RETURNING users.id\nINSERT INTO user_roles …" },
+      { a: "rp_user", b: "rp_identity", t: "identity_repo.add(google, sub)", q: "INSERT INTO user_identities (user_id, provider, provider_subject, email) VALUES (…)" },
+      ...GOO_END] },
+    { n: "Returning Google user", s: [...GOO, ...GOO_BACK,
+      { a: "rp_identity", b: "s_oauth", t: "Found: use that user", d: "Matched on Google's permanent sub, not on email." },
+      ...GOO_END] },
+    { n: "Cancel at Google", s: [...GOO,
+      { a: "google", b: "r_google", t: "Back with ?error=access_denied" },
+      { a: "r_google", b: "pages", s: "303", t: "303 to /?error=google_failed", d: "authorize_access_token raised; the full error is logged in the server terminal. auth.js shows a fixed message and cleans the URL.", c: "c-callback" }] },
+    { n: "Unverified email", s: [...GOO, ...GOO_BACK,
+      { a: "rp_identity", b: "s_oauth", t: "Not linked, and email_verified isn't true", d: "Linking on an unverified email would let someone take over another person's account." },
+      { a: "s_oauth", b: "r_google", t: "GoogleSignInError(\"unverified_email\")", d: "Raised before commit: nothing is saved." },
+      { a: "r_google", b: "pages", s: "303", t: "303 to /?error=unverified_email" }] }
+  ] },
+  { id: "reuse", name: "Stolen token replayed", v: [
+    { n: "Attacker replays an old token", s: [
+      { b: "swagger", t: "An attacker has an old refresh token", d: "Copied before the real user's last refresh, sent with curl." },
+      { a: "swagger", b: "main", t: "POST /api/auth/refresh", d: "No Origin header (curl), so check_origin lets it through." },
+      { a: "main", b: "r_auth", t: "Route refresh()" },
+      { a: "r_auth", b: "s_auth", t: "auth_service.refresh" },
+      { a: "s_auth", b: "rp_token", t: "Find and lock by hash", q: "SELECT … FROM refresh_tokens WHERE refresh_tokens.token_hash = :h FOR UPDATE" },
+      { a: "rp_token", b: "db", t: "Found, but revoked_at is already set", d: "This token was rotated or logged out before, so someone holds a copy." },
+      { a: "db", b: "s_auth", t: "Assume theft", d: "The server can't tell the thief from the real user, so it ends every session.", c: "c-reuse" },
+      { a: "s_auth", b: "rp_token", t: "revoke_all_for_user", c: "c-revoke-all", q: "UPDATE refresh_tokens SET revoked_at = :now\nWHERE refresh_tokens.user_id = :uid AND refresh_tokens.revoked_at IS NULL" },
+      { a: "rp_token", b: "db", t: "COMMIT before raising", d: "If it raised first, the session would roll back and the revocations would be lost." },
+      { a: "s_auth", b: "swagger", s: "401", t: "401 Refresh token reuse detected", d: "The attacker gets nothing." },
+      { b: "apijs", t: "The real user's next refresh", d: "Their current token was revoked by the same UPDATE." },
+      { a: "apijs", b: "s_auth", s: "401", t: "401: log in again", d: "Both copies are dead. Proven by test_refresh_rotates_and_reuse_revokes_everything." }] }
+  ] },
+  { id: "tabs", name: "Two tabs refresh", v: [
+    { n: "Web Locks take turns", s: [
+      { b: "pages", t: "Two app.html tabs load at once", d: "Both need an access token from the same cookie." },
+      { a: "pages", b: "apijs", t: "Tab A gets the lock", d: "navigator.locks.request(\"auth-poc-refresh\", …)", c: "c-refresh-js" },
+      { b: "apijs", t: "Tab B asks for the lock and waits" },
+      { a: "apijs", b: "r_auth", t: "Tab A: POST /refresh with cookie T1" },
+      { a: "r_auth", b: "s_auth", t: "Lock T1's row, revoke T1, insert T2, COMMIT", c: "c-rotate" },
+      { a: "s_auth", b: "cookies", s: "200", t: "Set-Cookie T2 is stored", d: "The response arrives before Tab A releases the lock." },
+      { a: "cookies", b: "apijs", t: "Tab A releases; Tab B gets the lock" },
+      { a: "apijs", b: "r_auth", t: "Tab B: POST /refresh with T2", d: "The browser sends the cookie it holds now: the new one." },
+      { a: "r_auth", b: "s_auth", t: "Revoke T2, insert T3, COMMIT" },
+      { a: "s_auth", b: "apijs", s: "200", t: "Both tabs are logged in", d: "Without the lock, Tab B would send T1 after it was revoked: reuse detection would log out both tabs. The row lock (FOR UPDATE) covers true races on the server." }] }
+  ] }
+];
+
+/* ---------- Database tab ---------- */
+const TABLES = [
+  { id: "departments", x: 20, y: 60, w: 190, cols: [["id", "INTEGER", "PK"], ["name", "VARCHAR(100)", "UQ"]], about: "The organisation's departments. Seeded: Engineering, Sales, Human Resources.", read: ["department_repo.get_by_id (update_user, create_user)"], write: ["Seed migration 5b09919592b5 only"], note: "Deleting a department sets users.department_id to NULL." },
+  { id: "users", x: 290, y: 30, w: 230, cols: [["id", "BIGINT", "PK"], ["email", "VARCHAR(255)", "UQ"], ["password_hash", "VARCHAR(255)", ""], ["full_name", "VARCHAR(120)", ""], ["phone", "VARCHAR(20)", ""], ["job_title", "VARCHAR(100)", ""], ["department_id", "INTEGER", "FK"], ["is_active", "BOOLEAN", ""], ["last_login_at", "TIMESTAMPTZ", ""], ["created_at", "TIMESTAMPTZ", ""], ["updated_at", "TIMESTAMPTZ", ""]], about: "One row per person. password_hash is an Argon2id string, NULL for Google-only users. A CHECK constraint keeps email lower-case.", read: ["user_repo.get_by_email, get_by_id", "get_current_user (db.get on every protected request)", "list_users, list_users_in_department"], write: ["INSERT: add_user (register_user, create_user, Google sign-in, create_admin)", "UPDATE: login (last_login_at, rehash), update_me, update_user, sign_in_with_google", "DELETE: never by the app; deactivate with is_active"], note: "updated_at is set to now() by SQLAlchemy on every UPDATE." },
+  { id: "user_roles", x: 600, y: 30, w: 230, cols: [["user_id", "BIGINT", "PK FK"], ["role_id", "INTEGER", "PK FK"]], about: "Link table: “user U has role R”.", read: ["Joins in get_role_names and get_permission_codes"], write: ["INSERT: add_user_role, set_user_roles", "DELETE: set_user_roles (replace all roles)"], note: "user_id → users ON DELETE CASCADE; role_id → roles ON DELETE RESTRICT (a role in use can't be deleted)." },
+  { id: "refresh_tokens", x: 600, y: 124, w: 230, cols: [["id", "BIGINT", "PK"], ["user_id", "BIGINT", "FK"], ["token_hash", "CHAR(64)", "UQ"], ["expires_at", "TIMESTAMPTZ", ""], ["revoked_at", "TIMESTAMPTZ", ""], ["created_at", "TIMESTAMPTZ", ""]], about: "One row per login session. Stores only the SHA-256 hash of the cookie value. revoked_at empty = active.", read: ["token_repo.get_by_hash_for_update (SELECT … FOR UPDATE) in refresh and logout"], write: ["INSERT: token_repo.add via issue_refresh_token (login, refresh, Google)", "UPDATE: refresh (rotation, inactive user), logout, revoke_all_for_user"], note: "Rows are revoked, not deleted, so a replayed token is recognised." },
+  { id: "user_identities", x: 600, y: 306, w: 230, cols: [["id", "BIGINT", "PK"], ["user_id", "BIGINT", "FK"], ["provider", "VARCHAR(30)", ""], ["provider_subject", "VARCHAR(255)", ""], ["email", "VARCHAR(255)", ""], ["created_at", "TIMESTAMPTZ", ""]], about: "Google accounts linked to users. UNIQUE (provider, provider_subject): one Google account belongs to exactly one user.", read: ["identity_repo.get(\"google\", sub)"], write: ["INSERT: identity_repo.add (first Google sign-in)"], note: "provider_subject is Google's permanent sub." },
+  { id: "roles", x: 910, y: 30, w: 230, cols: [["id", "INTEGER", "PK"], ["name", "VARCHAR(50)", "UQ"], ["description", "VARCHAR(255)", ""]], about: "admin, manager, employee.", read: ["role_repo.get_by_name, get_by_names, list_role_permissions", "joins for roles and permissions"], write: ["Seed migration only; no API changes role definitions"], note: "" },
+  { id: "role_permissions", x: 910, y: 176, w: 230, cols: [["role_id", "INTEGER", "PK FK"], ["permission_id", "INTEGER", "PK FK"]], about: "Link table: “role R grants permission P”.", read: ["Joins in get_permission_codes and list_role_permissions"], write: ["Seed migration only"], note: "Both foreign keys ON DELETE CASCADE." },
+  { id: "permissions", x: 910, y: 300, w: 230, cols: [["id", "INTEGER", "PK"], ["code", "VARCHAR(100)", "UQ"], ["description", "VARCHAR(255)", ""]], about: "7 codes: profile:update, users:read:dept, users:update:dept, users:read:all, users:update:all, users:create, roles:manage.", read: ["get_permission_codes (every permission-protected request)", "list_role_permissions"], write: ["Seed migration only"], note: "" }
+];
+const T = Object.fromEntries(TABLES.map((t) => [t.id, t]));
+TABLES.forEach((t) => { t.h = 30 + t.cols.length * 22; });
+const FKS = [["departments", "users", "SET NULL"], ["users", "user_roles", "CASCADE"], ["roles", "user_roles", "RESTRICT"], ["users", "refresh_tokens", "CASCADE"], ["users", "user_identities", "CASCADE"], ["roles", "role_permissions", "CASCADE"], ["permissions", "role_permissions", "CASCADE"]];
+
+/* ---------- geometry ---------- */
+function route(a, b) {
+  const ay = a.y + a.h / 2, by = b.y + b.h / 2;
+  if (b.x >= a.x + a.w - 4) return curveH([a.x + a.w, ay], [b.x, by]);
+  if (b.x + b.w <= a.x + 4) return curveH([a.x, ay], [b.x + b.w, by]);
+  if (Math.abs(by - ay) > 80) {
+    const p = [a.x + a.w, ay], q = [b.x + b.w, by];
+    return `M${p} C${p[0] + 60},${p[1]} ${q[0] + 60},${q[1]} ${q}`;
+  }
+  const p = by > ay ? [a.x + a.w / 2, a.y + a.h] : [a.x + a.w / 2, a.y];
+  const q = by > ay ? [b.x + b.w / 2, b.y] : [b.x + b.w / 2, b.y + b.h];
+  const d = (q[1] - p[1]) * 0.45;
+  return `M${p} C${p[0]},${p[1] + d} ${q[0]},${q[1] - d} ${q}`;
+}
+function curveH(p, q) {
+  const d = Math.max(30, Math.abs(q[0] - p[0]) * 0.45) * Math.sign(q[0] - p[0]);
+  return `M${p} C${p[0] + d},${p[1]} ${q[0] - d},${q[1]} ${q}`;
+}
+const marker = (id, col) => `<marker id="${id}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="${col}"/></marker>`;
+const edgePath = (a, b, cls, m) => `<path class="edge ${cls}" d="${route(N[a], N[b])}" marker-end="url(#${m})"/>`;
+
+/* ---------- draw the station diagram ---------- */
+const dia = $("#dia");
+function drawDiagram() {
+  const lanes = LANES.map(([x, w, t]) => `<g class="lane"><rect x="${x}" y="8" width="${w}" height="432" rx="10"/><text x="${x + 12}" y="30">${esc(t)}</text></g>`).join("")
+    + `<g class="lane"><rect x="215" y="452" width="850" height="88" rx="10"/><text x="225" y="470">core/ — used by every layer</text></g>`;
+  const nodes = NODES.map((n) => {
+    const one = n.l.length === 1;
+    const lines = n.l.map((t, i) => `<text class="${i ? "s" : "t"}" x="${n.x + 12}" y="${one ? n.y + n.h / 2 + 5 : n.y + 20 + i * 15}">${esc(t)}</text>`).join("");
+    return `<g class="node" id="n-${n.id}" data-id="${n.id}" tabindex="0" role="button" aria-label="${esc(n.l.join(", "))}"><rect x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" rx="${n.id === "db" ? 14 : 7}"/>${lines}</g>`;
+  }).join("");
+  dia.innerHTML = `<defs>${marker("mA", "var(--acc)")}${marker("mI", "var(--ink)")}${marker("mM", "var(--mute)")}</defs>${lanes}<g id="eg"></g>${nodes}<circle id="tok" r="7" cx="-40" cy="-40"/>`;
+}
+drawDiagram();
+const nodeEl = (id) => document.getElementById("n-" + id);
+
+/* ---------- state ---------- */
+const S = { tab: "flows", f: 0, v: 0, i: 0, sel: "d_auth", tbl: "users", timer: 0 };
+const steps = () => FLOWS[S.f].v[S.v].s;
+let raf = 0;
+
+function placeToken(x, y) { const t = $("#tok"); t.setAttribute("cx", x); t.setAttribute("cy", y); }
+function pulse() { const t = $("#tok"); t.classList.remove("pulse"); void t.getBBox(); t.classList.add("pulse"); }
+function moveToken(cur, animate) {
+  cancelAnimationFrame(raf);
+  const p = $("#eg .cur");
+  if (!p) { const n = N[cur.b]; placeToken(n.x + n.w / 2, n.y); pulse(); return; }
+  const L = p.getTotalLength();
+  if (!animate || reduce.matches) { const e = p.getPointAtLength(L); placeToken(e.x, e.y); pulse(); return; }
+  const t0 = performance.now(), D = 700;
+  const frame = (now) => {
+    const k = Math.min(1, (now - t0) / D), e = k < 0.5 ? 2 * k * k : 1 - ((-2 * k + 2) ** 2) / 2;
+    const pt = p.getPointAtLength(e * L); placeToken(pt.x, pt.y);
+    if (k < 1) raf = requestAnimationFrame(frame); else pulse();
+  };
+  raf = requestAnimationFrame(frame);
+}
+
+/* ---------- panels ---------- */
+const pill = (s) => s ? `<span class="pill${+s >= 400 ? " err" : ""}">${esc(s)}</span>` : "";
+function codePane(cid, sql) {
+  const c = snip(cid);
+  let h = "";
+  if (c) h += `<div class="ch"><span>${esc(c.f || "")}</span><button class="copy" data-copy="code">Copy</button></div><pre id="codepre">${esc(c.t)}</pre>`;
+  if (sql) h += `<div class="sub">SQL sent to PostgreSQL</div><pre class="sql">${esc(sql)}</pre>`;
+  if (!h) h = `<p class="empty">No code for this step: it's a hop between components. Click any box in the diagram to see its code.</p>`;
+  $("#pcode").innerHTML = h;
+}
+
+/* ---------- flow player ---------- */
+function renderChips() {
+  $("#flowchips").innerHTML = FLOWS.map((f, i) => `<button class="chip" data-f="${i}" aria-pressed="${i === S.f}">${esc(f.name)}</button>`).join("");
+  $("#varchips").innerHTML = FLOWS[S.f].v.map((v, i) => `<button class="chip" data-v="${i}" aria-pressed="${i === S.v}">${esc(v.n)}</button>`).join("");
+}
+function renderFlow(animate) {
+  const st = steps(), cur = st[S.i];
+  document.querySelectorAll("#dia .node").forEach((g) => g.classList.remove("on", "seen", "sel"));
+  const seen = new Set();
+  st.slice(0, S.i + 1).forEach((x) => { if (x.a) seen.add(x.a); seen.add(x.b); });
+  seen.forEach((id) => nodeEl(id).classList.add("seen"));
+  nodeEl(cur.b).classList.add("on");
+  const done = new Set();
+  let h = "";
+  st.slice(0, S.i).forEach((x) => { const k = x.a + ">" + x.b; if (x.a && x.a !== x.b && !done.has(k)) { done.add(k); h += edgePath(x.a, x.b, "past", "mM"); } });
+  if (cur.a && cur.a !== cur.b) h += edgePath(cur.a, cur.b, "cur", "mA");
+  $("#eg").innerHTML = h;
+  moveToken(cur, animate);
+  follow(cur.b, animate);
+  $("#ptitle").textContent = cur.t;
+  const where = N[cur.b];
+  $("#pmeta").innerHTML = `${pill(cur.s)}<span>Step ${S.i + 1} of ${st.length}</span><span class="where">${esc(where.l[0])}</span>`;
+  $("#pbody").innerHTML = (cur.d ? `<p>${esc(cur.d)}</p>` : "") + `<p class="note">${esc(FLOWS[S.f].name)} · ${esc(FLOWS[S.f].v[S.v].n)}</p>`;
+  codePane(cur.c, cur.q);
+  $("#count").textContent = `${S.i + 1} / ${st.length}`;
+  $("#progi").style.width = `${((S.i + 1) / st.length) * 100}%`;
+  $("#slist").innerHTML = st.map((x, i) => `<li><button data-i="${i}" aria-current="${i === S.i}">${esc(x.t)}${pill(x.s)}</button></li>`).join("");
+  $("#b-prev").disabled = S.i === 0;
+  $("#b-next").disabled = S.i === st.length - 1;
+}
+function follow(id, animate) {
+  const fig = $("#figdia");
+  if (fig.scrollWidth <= fig.clientWidth) return;
+  const n = N[id], k = dia.clientWidth / 1240;
+  fig.scrollTo({ left: (n.x + n.w / 2) * k - fig.clientWidth / 2, behavior: animate && !reduce.matches ? "smooth" : "auto" });
+}
+function go(i, animate = true) { S.i = Math.max(0, Math.min(steps().length - 1, i)); renderFlow(animate); }
+function stop() { clearInterval(S.timer); S.timer = 0; $("#b-play").textContent = "Play"; }
+function play() {
+  if (S.timer) return stop();
+  if (S.i === steps().length - 1) go(0, false);
+  $("#b-play").textContent = "Pause";
+  S.timer = setInterval(() => { if (S.i >= steps().length - 1) return stop(); go(S.i + 1); }, 1700);
+}
+
+/* ---------- architecture view ---------- */
+function renderArch() {
+  const n = N[S.sel];
+  document.querySelectorAll("#dia .node").forEach((g) => g.classList.remove("on", "seen", "sel"));
+  nodeEl(n.id).classList.add("sel");
+  const calls = EDGES.filter(([a]) => a === n.id).map(([, b]) => b);
+  const by = EDGES.filter(([, b]) => b === n.id).map(([a]) => a);
+  $("#eg").innerHTML = calls.map((b) => edgePath(n.id, b, "call", "mA")).join("") + by.map((a) => edgePath(a, n.id, "by", "mI")).join("");
+  placeToken(-40, -40);
+  $("#ptitle").textContent = n.l[0];
+  $("#pmeta").innerHTML = `<span class="where">${esc(n.file)}</span>`;
+  const chips = (ids) => ids.length ? `<div class="links">${ids.map((id) => `<button data-node="${id}">${esc(N[id].l[0])}</button>`).join("")}</div>` : `<p class="empty">—</p>`;
+  $("#pbody").innerHTML = `<p>${esc(n.about)}</p>`
+    + `<div class="sub">Key functions and parts</div><ul class="fl">${n.fns.map(([a, b]) => `<li><code>${esc(a)}</code> ${esc(b)}</li>`).join("")}</ul>`
+    + `<div class="sub">Calls</div>${chips(calls)}<div class="sub">Called by</div>${chips(by)}`
+    + `<div class="sub">Database</div><p>${esc(n.db)}</p><div class="sub">Position in a request</div><p>${esc(n.pos)}</p>`;
+  codePane(n.c, "");
+  $("#slist").innerHTML = "";
+}
+
+/* ---------- database view ---------- */
+const er = $("#er");
+function drawER() {
+  const box = (t) => ({ x: t.x, y: t.y, w: t.w, h: t.h });
+  const lines = FKS.map(([a, b, rule]) => {
+    const A = box(T[a]), B = box(T[b]);
+    let d, mx, my;
+    if (B.x >= A.x + A.w) { const p = [A.x + A.w, A.y + 41], q = [B.x, B.y + 41]; d = curveH(p, q); mx = (p[0] + q[0]) / 2; my = (p[1] + q[1]) / 2 - 6; }
+    else if (B.x + B.w <= A.x) { const p = [A.x, A.y + 41], q = [B.x + B.w, B.y + 41]; d = curveH(p, q); mx = (p[0] + q[0]) / 2; my = (p[1] + q[1]) / 2 - 6; }
+    else { const down = B.y > A.y; const p = [A.x + A.w / 2, down ? A.y + A.h : A.y], q = [B.x + B.w / 2, down ? B.y : B.y + B.h]; d = `M${p} L${q}`; mx = p[0] + 8; my = (p[1] + q[1]) / 2 + 4; }
+    return `<path class="edge past" d="${d}" marker-end="url(#eM)"/><text class="elab" x="${mx}" y="${my}" text-anchor="${B.x + B.w <= A.x || B.x >= A.x + A.w ? "middle" : "start"}">${esc(rule)}</text>`;
+  }).join("");
+  const tables = TABLES.map((t) => `<g class="tbl" id="t-${t.id}" data-t="${t.id}" tabindex="0" role="button" aria-label="Table ${esc(t.id)}"><rect class="bd" x="${t.x}" y="${t.y}" width="${t.w}" height="${t.h}" rx="7"/><rect class="hd" x="${t.x}" y="${t.y}" width="${t.w}" height="28" rx="7"/><rect class="hd" x="${t.x}" y="${t.y + 14}" width="${t.w}" height="14"/><text class="hdt" x="${t.x + 10}" y="${t.y + 19}">${esc(t.id)}</text>`
+    + t.cols.map(([c, ty, k], i) => { const y = t.y + 30 + i * 22 + 15; return `<text class="cn" x="${t.x + 10}" y="${y}">${esc(c)}</text><text class="ct" x="${t.x + t.w - 10 - (k ? 36 : 0)}" y="${y}" text-anchor="end">${esc(ty)}</text>${k ? `<text class="kf" x="${t.x + t.w - 8}" y="${y}" text-anchor="end">${esc(k)}</text>` : ""}`; }).join("") + `</g>`).join("");
+  er.innerHTML = `<defs>${marker("eM", "var(--mute)")}</defs>${lines}${tables}`;
+}
+drawER();
+function renderDB() {
+  const t = T[S.tbl];
+  document.querySelectorAll("#er .tbl").forEach((g) => g.classList.toggle("sel", g.dataset.t === t.id));
+  $("#ptitle").textContent = t.id;
+  $("#pmeta").innerHTML = `<span>${t.cols.length} columns</span>`;
+  $("#pbody").innerHTML = `<p>${esc(t.about)}</p>${t.note ? `<p class="note">${esc(t.note)}</p>` : ""}`
+    + `<div class="sub">Read by</div><ul class="fl">${t.read.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`
+    + `<div class="sub">Written by</div><ul class="fl">${t.write.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`;
+  $("#pcode").innerHTML = `<div class="sub" style="margin-top:0">Columns</div><ul class="fl">${t.cols.map(([c, ty, k]) => `<li><code>${esc(c)}</code> ${esc(ty)}${k ? ` · <strong>${esc(k)}</strong>` : ""}</li>`).join("")}</ul>`;
+  $("#slist").innerHTML = "";
+}
+
+/* ---------- tabs ---------- */
+function setTab(tab) {
+  stop();
+  S.tab = ["flows", "architecture", "database"].includes(tab) ? tab : "flows";
+  document.querySelectorAll(".tabs button").forEach((b) => b.setAttribute("aria-selected", b.dataset.tab === S.tab));
+  $("#flowbar").hidden = S.tab !== "flows";
+  $("#archnote").hidden = S.tab !== "architecture";
+  $("#figdia").hidden = S.tab === "database";
+  $("#figer").hidden = S.tab !== "database";
+  if (S.tab === "flows") { renderChips(); renderFlow(false); }
+  else if (S.tab === "architecture") renderArch();
+  else renderDB();
+}
+
+/* ---------- events ---------- */
+document.querySelector(".tabs").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) location.hash = b.dataset.tab; });
+addEventListener("hashchange", () => setTab(location.hash.slice(1)));
+$("#flowchips").addEventListener("click", (e) => { const b = e.target.closest("[data-f]"); if (!b) return; stop(); S.f = +b.dataset.f; S.v = 0; S.i = 0; renderChips(); renderFlow(false); });
+$("#varchips").addEventListener("click", (e) => { const b = e.target.closest("[data-v]"); if (!b) return; stop(); S.v = +b.dataset.v; S.i = Math.min(S.i, steps().length - 1); renderChips(); renderFlow(false); });
+$("#b-prev").addEventListener("click", () => { stop(); go(S.i - 1); });
+$("#b-next").addEventListener("click", () => { stop(); go(S.i + 1); });
+$("#b-reset").addEventListener("click", () => { stop(); go(0, false); });
+$("#b-play").addEventListener("click", play);
+$("#slist").addEventListener("click", (e) => { const b = e.target.closest("[data-i]"); if (b) { stop(); go(+b.dataset.i); } });
+function pickNode(id) { S.sel = id; if (S.tab !== "architecture") location.hash = "architecture"; else renderArch(); }
+dia.addEventListener("click", (e) => { const g = e.target.closest(".node"); if (g) pickNode(g.dataset.id); });
+dia.addEventListener("keydown", (e) => { const g = e.target.closest(".node"); if (g && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); pickNode(g.dataset.id); } });
+er.addEventListener("click", (e) => { const g = e.target.closest(".tbl"); if (g) { S.tbl = g.dataset.t; renderDB(); } });
+er.addEventListener("keydown", (e) => { const g = e.target.closest(".tbl"); if (g && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); S.tbl = g.dataset.t; renderDB(); } });
+$("#pbody").addEventListener("click", (e) => { const b = e.target.closest("[data-node]"); if (b) pickNode(b.dataset.node); });
+$("#pcode").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-copy]"); if (!b) return;
+  try { await navigator.clipboard.writeText($("#codepre").textContent); b.textContent = "Copied"; } catch { b.textContent = "Select and copy"; }
+  setTimeout(() => { b.textContent = "Copy"; }, 1500);
+});
+addEventListener("keydown", (e) => {
+  if (S.tab !== "flows" || e.target.closest("input,textarea")) return;
+  if (e.key === "ArrowRight") { stop(); go(S.i + 1); } else if (e.key === "ArrowLeft") { stop(); go(S.i - 1); }
+});
+
+/* ---------- self-check: every step points at a real station and snippet ---------- */
+FLOWS.forEach((f) => f.v.forEach((v) => v.s.forEach((x) => {
+  if (!N[x.b] || (x.a && !N[x.a])) console.error("Unknown station in", f.id, v.n, x.t);
+  if (x.c && !document.getElementById(x.c)) console.error("Missing snippet", x.c);
+})));
+NODES.forEach((n) => { if (n.c && !document.getElementById(n.c)) console.error("Missing snippet", n.c); });
+
+setTab(location.hash.slice(1));
+}
+</script>
+</body>
+</html>

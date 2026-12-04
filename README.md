@@ -41,10 +41,11 @@ development and security, and they only describe what the code actually does.
 |:-:|---|---|---|
 | 1 | **README.md** (this file) | Get the overview, run the app, run the tests | First |
 | 2 | [`docs/TESTING_GUIDE.md`](docs/TESTING_GUIDE.md) | Install everything from scratch in 14 steps, learn what runs in which terminal, fix common setup errors, then work through the 17-item manual test checklist | When setting up a new machine, and to see every feature working |
-| 3 | [`docs/AUTH_POC_COMPLETE_GUIDE.md`](docs/AUTH_POC_COMPLETE_GUIDE.md) | Understand **how and why** it was built, stage by stage: config, database, authentication, authorization, sessions, frontend, Google, tests — plus a file-by-file reference and interview questions | Once the app runs |
-| 4 | [`docs/ARCHITECTURE_AND_EXECUTION_FLOW.md`](docs/ARCHITECTURE_AND_EXECUTION_FLOW.md) | Trace any request through every function, follow the 10 authentication flows, the authorization checks, the CRUD flows, the exact SQL and 15 real-world scenarios | When debugging or changing code |
+| 3 | [`docs/ARCHITECTURE_AND_EXECUTION_FLOW.md`](docs/ARCHITECTURE_AND_EXECUTION_FLOW.md) | See **how everything connects**, step by step: the big picture, each component, how the files talk to each other, the life of one request, the nine main flows, authorization, the database, and one complete example from login to a new user's first login | Once the app runs, before reading the code |
+| 4 | [`docs/AUTH_POC_COMPLETE_GUIDE.md`](docs/AUTH_POC_COMPLETE_GUIDE.md) | Understand **how and why** it was built, stage by stage: config, database, authentication, authorization, sessions, frontend, Google, tests — plus a file-by-file reference and interview questions | Once the app runs |
 | 5 | [`docs/SECURITY_DESIGN.md`](docs/SECURITY_DESIGN.md) | See what each security choice protects against, where it's implemented, what breaks if it's wrong, and what production still needs | Before reviews, interviews or going live |
 | — | [`docs/COMMANDS.md`](docs/COMMANDS.md) | Look up any command (venv, PostgreSQL, Alembic, server, pytest, Git, debugging) with its expected output | Keep it open the whole time |
+| — | [`docs/architecture-explorer.html`](docs/architecture-explorer.html) | Click through the same flows interactively: watch a request move between the files, with the real code and SQL at each step (open the file in a browser) | Alongside step 3 |
 
 **Quick finder**
 
@@ -53,9 +54,10 @@ development and security, and they only describe what the code actually does.
 | Run the app on a new computer | `TESTING_GUIDE.md` §2 |
 | Find a command | `COMMANDS.md` |
 | Know what a file or function does | `AUTH_POC_COMPLETE_GUIDE.md` §12 |
-| Follow a request (e.g. `PATCH /api/users/{id}`) end to end | `ARCHITECTURE_AND_EXECUTION_FLOW.md` §3.2, §3.5 |
-| Understand a 401 / 403 / 404 / 422 | `ARCHITECTURE_AND_EXECUTION_FLOW.md` §3.4 |
-| See which SQL runs and when | `ARCHITECTURE_AND_EXECUTION_FLOW.md` §3.6 |
+| See how the parts connect | `ARCHITECTURE_AND_EXECUTION_FLOW.md` §1–§3 |
+| Follow a request (e.g. `PATCH /api/users/{id}`) end to end | `ARCHITECTURE_AND_EXECUTION_FLOW.md` §4, §5H |
+| Understand a 401 / 403 / 404 / 422 | `ARCHITECTURE_AND_EXECUTION_FLOW.md` §4.3, §6 |
+| See which SQL runs and when | `ARCHITECTURE_AND_EXECUTION_FLOW.md` §7.4–§7.6 |
 | Fix a setup error | `TESTING_GUIDE.md` §5, `COMMANDS.md` §16 |
 | Prepare for an interview | `AUTH_POC_COMPLETE_GUIDE.md` §15, `SECURITY_DESIGN.md` |
 
@@ -196,7 +198,7 @@ auth-poc/
 │   ├── services/         business and security rules
 │   └── main.py           app, middleware, routers, static frontend
 ├── frontend/             index.html (login), app.html, css/, js/ (api.js, auth.js, app.js)
-├── docs/                 the 5 guides (see "Documentation — read in this order")
+├── docs/                 the 5 guides + architecture-explorer.html (see "Documentation")
 ├── scripts/              create_admin.py
 ├── tests/                conftest.py + smoke, session and authorization tests
 ├── .env.example          every setting, documented (no secrets)
