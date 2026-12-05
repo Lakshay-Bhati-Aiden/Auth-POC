@@ -6,6 +6,8 @@
 >
 > - For what each function does line by line, see `AUTH_POC_COMPLETE_GUIDE.md` §12.
 > - For why each security choice was made, see `SECURITY_DESIGN.md`.
+> - For the detailed version (the data and its format at every hop, the full life of both tokens, and
+>   a function card for each important function), see `ARCHITECTURE_DEEP_DIVE.md`.
 >
 > **Diagrams** are Mermaid. They render on GitHub. In VS Code, install the *Markdown Preview Mermaid
 > Support* extension and press `Ctrl+Shift+V`.

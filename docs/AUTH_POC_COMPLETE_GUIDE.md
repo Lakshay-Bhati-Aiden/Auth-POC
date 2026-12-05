@@ -8,12 +8,13 @@
 
 ---
 
-## How to use the five documents
+## How to use the six documents
 
 | Document | Read it when you want to… |
 |---|---|
 | **AUTH_POC_COMPLETE_GUIDE.md** (this file) | Understand *how and why* the app was built, chapter by chapter, and what every file does |
 | **ARCHITECTURE_AND_EXECUTION_FLOW.md** | See how the parts connect, follow one request from the browser to PostgreSQL, the nine main flows with diagrams, and which SQL runs |
+| **ARCHITECTURE_DEEP_DIVE.md** | Follow the data and its format between every pair of files, the full life of the access and refresh tokens, Google sign-in and authorization in detail, with a function card for each important function |
 | **COMMANDS.md** | Find the exact command for any task (venv, PostgreSQL, Alembic, server, tests, Git, debugging) |
 | **TESTING_GUIDE.md** | Install from scratch, run the app, and test every feature by hand and with pytest |
 | **SECURITY_DESIGN.md** | Understand each security decision, what attack it stops, and what production would still need |
@@ -1709,7 +1710,7 @@ cookie jar, like another computer) to replay a stolen token.
 
 ### 11.4 Documentation
 `README.md` (✅) covers stack, quick start, Google setup, tests, structure, endpoints, roles, security design,
-production checklist, troubleshooting and a 5-minute demo. These five `docs/*.md` files go deeper.
+production checklist, troubleshooting and a 5-minute demo. These six `docs/*.md` files go deeper.
 
 ---
 

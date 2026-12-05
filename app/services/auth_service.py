@@ -70,6 +70,7 @@ def login(db: Session, email: str, password: str) -> tuple[str, str]:
         user.password_hash = hash_password(password)
     user.last_login_at = datetime.now(timezone.utc)
     refresh_token = issue_refresh_token(db, user.id)
+    # print(f"User {user.email} logged in at {user.last_login_at.isoformat()}")
     db.commit()
     return create_access_token(user.id), refresh_token
 
