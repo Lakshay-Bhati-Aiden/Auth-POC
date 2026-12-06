@@ -62,6 +62,8 @@ development and security, and they only describe what the code actually does.
 | See what data, in what format, passes between files | `ARCHITECTURE_DEEP_DIVE.md` §1–§2 |
 | Follow the access and refresh tokens through their whole life | `ARCHITECTURE_DEEP_DIVE.md` §4–§5 |
 | Understand Google sign-in step by step | `ARCHITECTURE_DEEP_DIVE.md` §6 |
+| See which model each function uses, with which SQLAlchemy method, and when | `ARCHITECTURE_DEEP_DIVE.md` §9.3 |
+| See which page and which click reads or writes which table | `ARCHITECTURE_DEEP_DIVE.md` §9.4 |
 | Fix a setup error | `TESTING_GUIDE.md` §5, `COMMANDS.md` §16 |
 | Prepare for an interview | `AUTH_POC_COMPLETE_GUIDE.md` §15, `SECURITY_DESIGN.md` |
 

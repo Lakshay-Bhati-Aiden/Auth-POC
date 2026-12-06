@@ -2408,7 +2408,282 @@ applied (`5b09919592b5`).
 `user_identities.user_id`. Each UNIQUE rule also creates an index. That's why finding a token by
 `token_hash` or revoking all of a user's tokens by `user_id` is fast.
 
-### 9.3 How a refresh-token hash connects to a user and a session
+### 9.3 Which model, which method, and when
+
+This section answers, for every model: **which function uses it**, **which SQLAlchemy method** that
+function calls, **what SQL** results, and **when** it runs, meaning which user action and which endpoint
+trigger it.
+
+```mermaid
+flowchart LR
+    GCU["get_current_user<br/>dependencies/auth.py"]
+    SVC["services:<br/>set attributes, then commit"]
+    UR["user_repo<br/>get_by_email · get_by_id · add_user<br/>list_users · list_users_in_department"]
+    URL["user_repo<br/>add_user_role · set_user_roles"]
+    URJ["user_repo<br/>get_role_names · get_permission_codes"]
+    RR["role_repo<br/>get_by_name · get_by_names<br/>list_role_permissions"]
+    TR["token_repo<br/>add · get_by_hash_for_update<br/>revoke_all_for_user"]
+    IR["identity_repo<br/>get · add"]
+    DR["department_repo<br/>get_by_id"]
+
+    MU[("User<br/>users")]
+    MUR[("UserRole<br/>user_roles")]
+    MRO[("Role · RolePermission · Permission<br/>roles · role_permissions · permissions")]
+    MRT[("RefreshToken<br/>refresh_tokens")]
+    MI[("UserIdentity<br/>user_identities")]
+    MD[("Department<br/>departments")]
+
+    GCU -->|"R · db.get"| MU
+    UR -->|"R · I"| MU
+    SVC -->|"U"| MU
+    URL -->|"I · D"| MUR
+    URJ -->|"R · joins through user_roles"| MRO
+    RR -->|"R"| MRO
+    TR -->|"R with lock · I · U"| MRT
+    SVC -->|"U revoked_at"| MRT
+    IR -->|"R · I"| MI
+    DR -->|"R · db.get"| MD
+
+    classDef caller fill:#e8f0fe,stroke:#3b6fd8,color:#111
+    classDef repo fill:#e6f4ea,stroke:#2f8f4e,color:#111
+    classDef model fill:#fef3e0,stroke:#c77c02,color:#111
+    class GCU,SVC caller
+    class UR,URL,URJ,RR,TR,IR,DR repo
+    class MU,MUR,MRO,MRT,MI,MD model
+```
+
+**How to read it:** blue boxes are callers outside the repositories, green boxes are repository functions,
+and orange cylinders are models with their tables. The labels say what happens: **R** read, **I** insert,
+**U** update, **D** delete.
+
+Two kinds of access don't go through a repository:
+
+- `get_current_user` reads `User` directly with `db.get`.
+- Services **update** rows by changing attributes on objects they already loaded (for example
+  `user.last_login_at = now`, `row.revoked_at = now`, `setattr(target, field, value)`), and then calling
+  `db.commit()`.
+
+**The SQLAlchemy methods used, in one place:**
+
+| Method | What it does | SQL it produces |
+|---|---|---|
+| `db.get(Model, id)` | Load one row by primary key. Returns the cached object if this session already has it | `SELECT … WHERE id = :id` (or nothing) |
+| `db.scalars(select(Model).where(…)).first()` | Run a query and take the first object, or `None` | `SELECT … WHERE …` |
+| `list(db.scalars(select(…)))` | Run a query and take every result | `SELECT …` |
+| `db.execute(select(a, b, c)…)` | Run a query that returns plain rows (several columns) | `SELECT a, b, c …` |
+| `db.add(obj)` / `db.add_all([…])` | Mark new objects as pending | `INSERT` at the next flush or commit |
+| `db.flush()` | Send pending changes now, inside the transaction | `INSERT … RETURNING id` |
+| `db.execute(update(Model)…)` / `db.execute(delete(Model)…)` | Send one UPDATE or DELETE straight away | `UPDATE …` / `DELETE …` |
+| `obj.field = value`, then `db.commit()` | Change a loaded object; SQLAlchemy notices and writes it | `UPDATE … SET <changed columns>` |
+| `db.refresh(obj)` | Re-read an object after commit, to get values the database filled in | `SELECT … WHERE id = :id` |
+
+#### `User` (`users`)
+
+| Method (file) | SQLAlchemy call | SQL | Called by | When |
+|---|---|---|---|---|
+| `get_current_user` (`dependencies/auth.py`) | `db.get(User, int(sub))` | `SELECT … WHERE id` | FastAPI, as a dependency | **Every protected request** (`/api/me`, `/api/users…`, `/api/roles…`) |
+| `user_repo.get_by_email` | `db.scalars(select(User).where(User.email == email)).first()` | `SELECT … WHERE email` | `register_user`, `login`, `create_user`, `_find_link_or_create` | Register, **password login**, admin creates a user, first Google sign-in (to link by email) |
+| `user_repo.get_by_id` | `db.get(User, user_id)` | `SELECT … WHERE id` | `auth_service.refresh`, `get_visible_user`, `role_service.set_user_roles`, `_find_link_or_create` | **Every refresh**, view or edit one user, change roles, returning Google user |
+| `user_repo.list_users` | `list(db.scalars(select(User).order_by(User.id)))` | `SELECT … ORDER BY id` | `list_visible_users` | An **admin** opens the People table (`GET /api/users`) |
+| `user_repo.list_users_in_department` | `…select(User).where(User.department_id == d).order_by(User.id)` | `SELECT … WHERE department_id ORDER BY id` | `list_visible_users` | A **manager** opens the People table |
+| `user_repo.add_user` | `db.add(user)` + `db.flush()` | `INSERT … RETURNING id` | `register_user`, `create_user`, `_find_link_or_create`, `create_admin.py` | Register, admin creates a user, a **new** person signs in with Google, first-admin script |
+| Service attribute changes | `user.last_login_at = …`; `user.password_hash = …`; `user.full_name = …`; `setattr(target, field, value)`; then `db.commit()` | `UPDATE users SET … , updated_at = now()` | `login`, `sign_in_with_google`, `update_me`, `update_user` | **Login** (`last_login_at`, maybe a rehash), Google sign-in, `PATCH /api/me`, **Save** in the Edit dialog (including deactivation) |
+| `db.refresh(user)` | `db.refresh(user)` | `SELECT … WHERE id` | `register_user`, `create_user` | Right after the new user is committed |
+
+The `User(...)` object itself is built in `register_user`, `create_user`, `_find_link_or_create` and
+`scripts/create_admin.py`, and then handed to `add_user`.
+
+#### `UserRole` (`user_roles`)
+
+| Method (file) | SQLAlchemy call | SQL | Called by | When |
+|---|---|---|---|---|
+| `user_repo.add_user_role` | `db.add(UserRole(user_id=…, role_id=…))` | `INSERT` (at commit) | `register_user`, `_find_link_or_create`, `create_admin.py` | Register (`employee`), new Google person (`employee`), first admin (`admin`) |
+| `user_repo.set_user_roles` | `db.execute(delete(UserRole).where(UserRole.user_id == …))` + `db.add_all([UserRole(…), …])` | `DELETE … WHERE user_id`, then `INSERT` per role | `create_user`, `role_service.set_user_roles` | Admin creates a user (`POST /api/users`), admin changes roles (`PUT /api/users/{user_id}/roles`) |
+| Joined in `get_role_names`, `get_permission_codes` | part of a `select(…).join(UserRole, …)` | `JOIN user_roles` | `build_me`, `get_principal` | `GET /api/me`; every permission-protected request |
+
+#### `Role` (`roles`)
+
+| Method (file) | SQLAlchemy call | SQL | Called by | When |
+|---|---|---|---|---|
+| `role_repo.get_by_name` | `db.scalars(select(Role).where(Role.name == name)).first()` | `SELECT … WHERE name` | `register_user`, `_find_link_or_create`, `create_admin.py` | Register, new Google person (looks up `employee`), first-admin script (looks up `admin`) |
+| `role_repo.get_by_names` | `list(db.scalars(select(Role).where(Role.name.in_(names))))` | `SELECT … WHERE name IN (…)` | `role_service.resolve_roles` | Admin creates a user, admin changes roles |
+| `role_repo.list_role_permissions` | `db.execute(select(Role.name, Role.description, Permission.code).outerjoin(…)…)` | `SELECT … LEFT OUTER JOIN … ORDER BY` | `role_service.list_roles` | `GET /api/roles` (admin, Swagger) |
+| `user_repo.get_role_names` | `list(db.scalars(select(Role.name).join(UserRole, …).where(…).order_by(Role.name)))` | `SELECT roles.name … JOIN user_roles` | `build_me` | `GET /api/me` (every load of `app.html`), `PATCH /api/me` |
+| Created | `op.bulk_insert` in the seed migration | `INSERT` | Alembic | Once: `alembic upgrade head` |
+
+#### `Permission` (`permissions`) and `RolePermission` (`role_permissions`)
+
+| Method (file) | SQLAlchemy call | SQL | Called by | When |
+|---|---|---|---|---|
+| `user_repo.get_permission_codes` | `list(db.scalars(select(Permission.code).join(RolePermission, …).join(UserRole, …).where(…).distinct().order_by(…)))` | `SELECT DISTINCT permissions.code … JOIN role_permissions … JOIN user_roles` | `get_principal`, `build_me` | **Every permission-protected request**, and `GET /api/me` |
+| `role_repo.list_role_permissions` | (see `Role`) | outer joins | `role_service.list_roles` | `GET /api/roles` |
+| Created | `op.bulk_insert` (permissions) and `INSERT … SELECT` by name (links) in the seed migration | `INSERT` | Alembic | Once: `alembic upgrade head`. No endpoint creates, changes or deletes them |
+
+#### `Department` (`departments`)
+
+| Method (file) | SQLAlchemy call | SQL | Called by | When |
+|---|---|---|---|---|
+| `department_repo.get_by_id` | `db.get(Department, department_id)` | `SELECT … WHERE id` | `update_user`, `create_user` | **Save** with a new department (admin), admin creates a user with a `department_id` |
+| Created | `op.bulk_insert` in the seed migration | `INSERT` | Alembic | Once: `alembic upgrade head` |
+
+#### `RefreshToken` (`refresh_tokens`)
+
+| Method (file) | SQLAlchemy call | SQL | Called by | When |
+|---|---|---|---|---|
+| `token_repo.add` | `db.add(RefreshToken(user_id=…, token_hash=…, expires_at=…))` | `INSERT` (at commit) | `issue_refresh_token` ← `login`, `refresh`, `sign_in_with_google` | **Password login**, **every refresh** (every load of `app.html` and after every 401), Google sign-in |
+| `token_repo.get_by_hash_for_update` | `db.scalars(select(RefreshToken).where(RefreshToken.token_hash == h).with_for_update()).first()` | `SELECT … WHERE token_hash FOR UPDATE` | `auth_service.refresh`, `auth_service.logout` | Every refresh, logout |
+| Service attribute change | `row.revoked_at = now`, then `db.commit()` | `UPDATE refresh_tokens SET revoked_at WHERE id` | `auth_service.refresh`, `auth_service.logout` | Every successful refresh (the old row), refresh for a deactivated user, **Log out** |
+| `token_repo.revoke_all_for_user` | `db.execute(update(RefreshToken).where(user_id == …, revoked_at.is_(None)).values(revoked_at=when))` | `UPDATE … WHERE user_id AND revoked_at IS NULL` | `auth_service.refresh` | Only when an already-used refresh token comes back (reuse detection) |
+
+#### `UserIdentity` (`user_identities`)
+
+| Method (file) | SQLAlchemy call | SQL | Called by | When |
+|---|---|---|---|---|
+| `identity_repo.get` | `db.scalars(select(UserIdentity).where(provider == …, provider_subject == …)).first()` | `SELECT … WHERE provider AND provider_subject` | `_find_link_or_create` | **Every Google sign-in** (`GET /api/auth/oauth/google/callback`) |
+| `identity_repo.add` | `db.add(UserIdentity(user_id=…, provider=…, provider_subject=…, email=…))` | `INSERT` (at commit) | `_find_link_or_create` | The **first** Google sign-in of an account (linking an existing user, or with a new user) |
+
+**Where each change is finally saved.** Repositories never commit. Every insert and update above becomes
+permanent at the `db.commit()` of the service that called it: `register_user`, `login`, `refresh`,
+`logout`, `update_me`, `update_user`, `create_user`, `role_service.set_user_roles`, `sign_in_with_google`
+(and `create_admin.py`). Chapter 2.3B shows the same information organised by endpoint.
+
+### 9.4 From the screen to the database: which page, which click
+
+This section starts from **what you do on screen**: which page, which button or link, or simply opening
+the page. For each, it shows the JavaScript that runs, the request it sends, and what happens in
+PostgreSQL. **C** = create (INSERT), **R** = read (SELECT), **U** = update, **D** = delete.
+
+Two rules apply everywhere:
+
+- Every protected request **reads** `users` (in `get_current_user`), and also the permission join if the
+  endpoint needs a permission code. These reads aren't repeated in every row below.
+- When a request **fails** (wrong password, 403, 404, 422…), **nothing is written**. The service raises
+  before its `db.commit()`, and the session is closed without saving.
+
+#### On `index.html` (the login page, script `auth.js`)
+
+```mermaid
+flowchart LR
+    I1["① page opens<br/>auth.js → refreshAccessToken()"]
+    I2["② Sign in button<br/>auth.js submit handler"]
+    I3["③ Sign in with Google link<br/>(then Google's page, then the callback)"]
+    RT1[("refresh_tokens")]
+    U1[("users")]
+    RT2[("refresh_tokens")]
+    U3[("users")]
+    UR3[("user_roles")]
+    UI3[("user_identities")]
+    RT3[("refresh_tokens")]
+    I1 -->|"only if a cookie exists:<br/>U old row · C new row"| RT1
+    I2 -->|"U last_login_at"| U1
+    I2 -->|"C new row"| RT2
+    I3 -->|"C if a new person · U last_login_at"| U3
+    I3 -->|"C if a new person"| UR3
+    I3 -->|"C the first time"| UI3
+    I3 -->|"C new row"| RT3
+    classDef trig fill:#e8f0fe,stroke:#3b6fd8,color:#111
+    classDef tbl fill:#fef3e0,stroke:#c77c02,color:#111
+    class I1,I2,I3 trig
+    class RT1,U1,RT2,U3,UR3,UI3,RT3 tbl
+```
+
+| # | On screen | JavaScript | Request | Reads | Writes | Commits |
+|:-:|---|---|---|---|---|:-:|
+| ① | **The page opens** | `auth.js` top level → `refreshAccessToken()` | `POST /api/auth/refresh` | **No cookie:** nothing (`refresh` stops before any query). **With a cookie:** `refresh_tokens` (locked), `users` | With a valid cookie only: `refresh_tokens` **U** old row (`revoked_at`), **C** new row. Then the page jumps to `app.html` | 0 or 1 |
+| — | The page opens with `?error=…` | `auth.js` shows a fixed message, `history.replaceState` | none | — | — | 0 |
+| ② | **Sign in** button (form submit) | the submit handler → `fetch` | `POST /api/auth/login` | `users` (by email) | **Success:** `users` **U** `last_login_at` (and `password_hash` if it needs rehashing); `refresh_tokens` **C**. **Failure:** nothing | 0 or 1 |
+| ③ | **Sign in with Google** link | none: it's a plain link | `GET /api/auth/oauth/google/login` (no database), then Google's page, then `GET /api/auth/oauth/google/callback` | `user_identities` (by Google `sub`), `users` (by email), `roles` (for a new person) | `users` **C** (new person) or **U** `last_login_at`; `user_roles` **C** (new person); `user_identities` **C** (first time); `refresh_tokens` **C**. Errors (`unverified_email`, `deactivated`…): nothing | 0 or 1 |
+
+#### On `app.html` (the app page, script `app.js`)
+
+```mermaid
+flowchart LR
+    A1["① page opens<br/>app.js main()"]
+    A2["② Edit button on a row<br/>openEditor()"]
+    A3["③ Save in the Edit dialog<br/>submit handler → api(PATCH)"]
+    A4["④ Cancel in the dialog"]
+    A5["⑤ Log out button<br/>click handler → logout()"]
+    RT1[("refresh_tokens")]
+    N2(["no request, no database"])
+    U3[("users")]
+    N4(["no request, no database"])
+    RT5[("refresh_tokens")]
+    A1 -->|"refresh: U old row · C new row<br/>then /api/me and /api/users only READ"| RT1
+    A2 --> N2
+    A3 -->|"U the changed fields + updated_at<br/>(is_active when an admin unticks Active)"| U3
+    A4 --> N4
+    A5 -->|"U revoked_at (row kept)"| RT5
+    classDef trig fill:#e8f0fe,stroke:#3b6fd8,color:#111
+    classDef tbl fill:#fef3e0,stroke:#c77c02,color:#111
+    classDef none fill:#f1f1f1,stroke:#999,color:#555
+    class A1,A2,A3,A4,A5 trig
+    class RT1,U3,RT5 tbl
+    class N2,N4 none
+```
+
+| # | On screen | JavaScript | Request | Reads | Writes | Commits |
+|:-:|---|---|---|---|---|:-:|
+| ① | **The page opens** (after login, on every reload) | `main()` → `refreshAccessToken()` | `POST /api/auth/refresh` | `refresh_tokens` (locked), `users` | `refresh_tokens` **U** old row, **C** new row | 1 |
+| | | `main()` → `api("/api/me")` | `GET /api/me` | `users`, `user_roles` + `roles`, the permission join | — | 0 |
+| | | `main()` → `loadUsers(me)` (only if allowed) | `GET /api/users` | `users` (everyone, or `WHERE department_id = …`) | — | 0 |
+| ② | **Edit** button on a row | `openEditor(user, fields, me)` | **none**: it fills the dialog from data already loaded | — | — | 0 |
+| ③ | **Save** in the Edit dialog | the submit handler → `collectChanges()` → `api(…, { method: "PATCH" })`. If nothing changed, it just closes the dialog and sends nothing | `PATCH /api/users/{user_id}` | `users` (the target), `departments` (only if the department changes) | `users` **U** the changed columns + `updated_at`. Unticking **Active** (admin only) is a **U** of `is_active = false`: deactivation | 1 |
+| | | after success: `loadUsers(me)` | `GET /api/users` | `users` | — | 0 |
+| ④ | **Cancel** in the dialog | closes the dialog | none | — | — | 0 |
+| ⑤ | **Log out** button | the click handler → `logout()` (`accessToken = null`, then `fetch`) | `POST /api/auth/logout` | `refresh_tokens` (locked) | `refresh_tokens` **U** `revoked_at`, only if the row was still active. The row is kept | 0 or 1 |
+| | | then `toLogin()` opens `index.html`, whose ① finds no cookie | `POST /api/auth/refresh` | nothing | nothing | 0 |
+
+**Hidden extra writes:** if any `api()` call (page open, **Save**) gets a 401 because the access token
+expired, `api()` first runs a refresh, which writes `refresh_tokens` **U** + **C**, and then retries the
+request.
+
+#### In Swagger (`/docs`) and the terminal: actions with no page in the app
+
+```mermaid
+flowchart LR
+    S1["POST /api/auth/register"]
+    S2["POST /api/users<br/>(admin)"]
+    S3["PUT /api/users/{user_id}/roles<br/>(admin)"]
+    S4["PATCH /api/me"]
+    S5["python -m scripts.create_admin<br/>(terminal)"]
+    U1[("users")]
+    UR1[("user_roles")]
+    U2[("users")]
+    UR2[("user_roles")]
+    UR3[("user_roles")]
+    U4[("users")]
+    U5[("users")]
+    UR5[("user_roles")]
+    S1 -->|"C"| U1
+    S1 -->|"C employee"| UR1
+    S2 -->|"C"| U2
+    S2 -->|"D + C the roles list"| UR2
+    S3 -->|"D all + C new roles"| UR3
+    S4 -->|"U full_name, phone"| U4
+    S5 -->|"C"| U5
+    S5 -->|"C admin"| UR5
+    classDef trig fill:#e8f0fe,stroke:#3b6fd8,color:#111
+    classDef tbl fill:#fef3e0,stroke:#c77c02,color:#111
+    class S1,S2,S3,S4,S5 trig
+    class U1,UR1,U2,UR2,UR3,U4,U5,UR5 tbl
+```
+
+| Action | Request or command | Reads | Writes | Commits |
+|---|---|---|---|:-:|
+| Swagger **Authorize** | `POST /api/auth/login` | `users` | As the **Sign in** button: `users` **U**, `refresh_tokens` **C** (and the browser's cookie is replaced) | 1 |
+| Register | `POST /api/auth/register` | `users` (email taken?), `roles` (`employee`) | `users` **C**; `user_roles` **C** | 1 |
+| Admin creates a user | `POST /api/users` | `users`, `roles`, `departments` | `users` **C**; `user_roles` **D** + **C** | 1 |
+| Admin changes roles | `PUT /api/users/{user_id}/roles` | `users`, `roles` | `user_roles` **D** (all the user's rows) + **C** | 1 |
+| Edit your own name or phone | `PATCH /api/me` | `users` + joins (for the reply) | `users` **U** `full_name`, `phone` | 1 |
+| View one user, list roles, profile, health | `GET /api/users/{user_id}`, `GET /api/roles`, `GET /api/me`, `GET /api/health` | yes | — | 0 |
+| Set up the database | `alembic upgrade head` | — | `departments`, `roles`, `permissions`, `role_permissions` **C** (once), and `alembic_version` | — |
+| Create the first admin | `python -m scripts.create_admin` | `users`, `roles` | `users` **C**; `user_roles` **C** | 1 |
+
+**In one sentence:** in the browser, only **opening a page** (the refresh), **Sign in**, **Sign in with
+Google**, **Save** and **Log out** ever write to the database. Everything else on screen only reads, or
+doesn't touch the server at all.
+
+### 9.5 How a refresh-token hash connects to a user and a session
 
 ```mermaid
 flowchart LR
@@ -2443,7 +2718,7 @@ That last point has a real consequence. When reuse is detected, the code can't r
 revokes **every** active row with that `user_id`, so the laptop is logged out too. That's a deliberate
 trade-off of this design, not a bug.
 
-### 9.4 How the tables support each session feature
+### 9.6 How the tables support each session feature
 
 | Feature | What the database provides | Code |
 |---|---|---|
@@ -2455,7 +2730,7 @@ trade-off of this design, not a bug.
 | **Account deactivation** | `users.is_active`, checked by `get_current_user` (every request), `refresh`, `login` and `sign_in_with_google`. Session rows aren't changed until they're next used | `update_user` sets it |
 | **Deleting a user** (by hand only) | CASCADE removes their sessions, role links and Google links. RESTRICT stops a role still in use from being deleted | Foreign keys |
 
-### 9.5 How each SQL operation is used in the code
+### 9.7 How each SQL operation is used in the code
 
 | Operation | Where it happens |
 |---|---|
@@ -2471,7 +2746,7 @@ trade-off of this design, not a bug.
 transaction at the first query, the service's `commit()` ends it successfully, and anything not committed
 when the session closes is rolled back.
 
-### 9.6 Try it yourself in `psql`
+### 9.8 Try it yourself in `psql`
 
 **See the real table definitions:** `\d users`, `\d refresh_tokens`, `\d user_identities`. Look for the
 indexes, the UNIQUE constraints, the `ck_users_email_lowercase` check and the foreign keys with their

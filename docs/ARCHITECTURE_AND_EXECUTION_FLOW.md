@@ -522,6 +522,9 @@ flowchart TD
 `PATCH /api/me`, `GET /api/users/{user_id}`, `POST /api/users`, `GET /api/roles`,
 `PUT /api/users/{user_id}/roles` and `GET /api/health`.
 
+To see which page and which click reads or changes the database, and which tables, see
+`ARCHITECTURE_DEEP_DIVE.md` §9.4.
+
 ---
 
 ## 4. The life of one API request
@@ -1388,7 +1391,8 @@ repositories, so you can always see which tables a query touches.
 | Deactivate user | **UPDATE** `users SET is_active = false` | Sessions aren't touched. They are refused when next used |
 | Google sign-in | SELECT `user_identities`; for a new link also SELECT `users` (and SELECT `roles`, **INSERT** `users` + `user_roles` for a new person) and **INSERT** `user_identities`; then **UPDATE** `users`, **INSERT** `refresh_tokens` | |
 
-The exact SQL behind each repository function is in §7.6.
+The exact SQL behind each repository function is in §7.6. The same functions organised **by model**, with
+the SQLAlchemy method each one calls and the moment it runs, are in `ARCHITECTURE_DEEP_DIVE.md` §9.3.
 
 ### 7.5 When is data saved? `flush`, `commit` and `rollback`
 
